@@ -61,8 +61,9 @@
     return { x: e.clientX, y: e.clientY, id: e.pointerId != null ? e.pointerId : 'mouse' }
   }
 
-  function attachLightboxPanZoom (stage, panEl, overlayEl) {
-    var scale = 1
+  function attachLightboxPanZoom (stage, panEl, overlayEl, panZoomOpts) {
+    panZoomOpts = panZoomOpts || {}
+    var scale = typeof panZoomOpts.initialScale === 'number' ? panZoomOpts.initialScale : 1
     var panX = 0
     var panY = 0
     var drag = null
@@ -171,7 +172,7 @@
     }, true)
   }
 
-  function openLightbox (img) {
+  function mountLightbox (fillPanEl, resolvePanZoomOpts) {
     closeLightbox()
     overlay = document.createElement('div')
     overlay.className = 'menmen-img-lightbox'
@@ -186,18 +187,15 @@
     stage.className = 'menmen-img-lightbox-stage'
     var panEl = document.createElement('div')
     panEl.className = 'menmen-img-lightbox-pan'
-    var big = document.createElement('img')
-    big.src = img.currentSrc || img.src
-    big.alt = img.alt || ''
-    big.draggable = false
+    fillPanEl(panEl)
     overlay.appendChild(closeBtn)
-    panEl.appendChild(big)
     stage.appendChild(panEl)
     overlay.appendChild(stage)
     document.body.appendChild(overlay)
     document.body.classList.add('menmen-img-lightbox-open')
 
-    attachLightboxPanZoom(stage, panEl, overlay)
+    var panZoomOpts = resolvePanZoomOpts ? resolvePanZoomOpts(panEl, stage) : {}
+    attachLightboxPanZoom(stage, panEl, overlay, panZoomOpts)
 
     function dropStrayLightboxes () {
       if (!overlay) return
@@ -224,10 +222,102 @@
     document.addEventListener('keydown', onKeydown)
   }
 
+  function findMermaidPre (el) {
+    if (!el || !el.closest) return null
+    var pre = el.closest('pre.mermaid')
+    if (!pre || !pre.querySelector('svg')) return null
+    return pre
+  }
+
+  function openLightbox (img) {
+    mountLightbox(function (panEl) {
+      var big = document.createElement('img')
+      big.src = img.currentSrc || img.src
+      big.alt = img.alt || ''
+      big.draggable = false
+      panEl.appendChild(big)
+    })
+  }
+
+  function cloneMermaidSvgForLightbox (sourceSvg) {
+    var clone = sourceSvg.cloneNode(true)
+    var vb = sourceSvg.viewBox && sourceSvg.viewBox.baseVal
+    var width = 0
+    var height = 0
+    if (vb && vb.width > 0 && vb.height > 0) {
+      width = vb.width
+      height = vb.height
+      clone.setAttribute('viewBox', vb.x + ' ' + vb.y + ' ' + vb.width + ' ' + vb.height)
+    }
+    if (!(width > 0 && height > 0)) {
+      var rect = sourceSvg.getBoundingClientRect()
+      width = rect.width
+      height = rect.height
+    }
+    if (!(width > 0 && height > 0)) {
+      try {
+        var box = sourceSvg.getBBox()
+        if (box.width > 0 && box.height > 0) {
+          width = box.width
+          height = box.height
+          if (!clone.getAttribute('viewBox')) {
+            clone.setAttribute('viewBox', box.x + ' ' + box.y + ' ' + box.width + ' ' + box.height)
+          }
+        }
+      } catch (err) { /* ignore */ }
+    }
+    if (width > 0 && height > 0) {
+      clone.setAttribute('width', String(Math.round(width)))
+      clone.setAttribute('height', String(Math.round(height)))
+    }
+    clone.removeAttribute('style')
+    clone.setAttribute('preserveAspectRatio', 'xMidYMid meet')
+    return clone
+  }
+
+  function computeMermaidLightboxFitScale (panEl, stage) {
+    var svg = panEl.querySelector('.menmen-img-lightbox-svg svg')
+    if (!svg) return {}
+    var vb = svg.viewBox && svg.viewBox.baseVal
+    var w = svg.width && svg.width.baseVal ? svg.width.baseVal.value : 0
+    var h = svg.height && svg.height.baseVal ? svg.height.baseVal.value : 0
+    if (!(w > 0 && h > 0) && vb && vb.width > 0 && vb.height > 0) {
+      w = vb.width
+      h = vb.height
+    }
+    if (!(w > 0 && h > 0)) {
+      var rect = svg.getBoundingClientRect()
+      w = rect.width
+      h = rect.height
+    }
+    if (!(w > 0 && h > 0)) return {}
+    var maxW = stage.clientWidth * 0.92
+    var maxH = stage.clientHeight * 0.85
+    return { initialScale: Math.min(maxW / w, maxH / h, 1) }
+  }
+
+  function openMermaidLightbox (pre) {
+    var svg = pre.querySelector('svg')
+    if (!svg) return
+    mountLightbox(function (panEl) {
+      var wrap = document.createElement('div')
+      wrap.className = 'menmen-img-lightbox-svg'
+      wrap.appendChild(cloneMermaidSvgForLightbox(svg))
+      panEl.appendChild(wrap)
+    }, computeMermaidLightboxFitScale)
+  }
+
   function onDblClick (e) {
     if (window.__menmenCustomUI === false) return
     var root = e.target.closest('.ui-view-area, #doc, .markdown-body')
     if (!root) return
+    var mermaidPre = findMermaidPre(e.target)
+    if (mermaidPre && root.contains(mermaidPre)) {
+      e.preventDefault()
+      e.stopPropagation()
+      openMermaidLightbox(mermaidPre)
+      return
+    }
     var img = e.target.closest('img')
     if (!img || !root.contains(img) || !isZoomable(img)) return
     e.preventDefault()
@@ -247,7 +337,7 @@
     } catch (e) { /* IE */ }
   }
 
-  window.__menmenImageLightbox = { open: openLightbox, close: closeLightbox }
+  window.__menmenImageLightbox = { open: openLightbox, openMermaid: openMermaidLightbox, close: closeLightbox }
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function () {

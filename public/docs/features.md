@@ -330,8 +330,8 @@ gantt
 
 More information about **mermaid** syntax [here](https://mermaid-js.github.io/mermaid/)
 
-This version of HedgeDoc bundles Mermaid 9.1.7. The documentation for this version can
-be found [here](https://github.com/mermaid-js/mermaid/blob/v9.1.7/docs/n00b-gettingStarted.md).
+This version of HedgeDoc bundles Mermaid 12.2.0. The documentation for this version can
+be found [here](https://mermaid.js.org/intro/).
 
 #### Abc Music Notation
 

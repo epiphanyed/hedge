@@ -137,6 +137,13 @@ module.exports = {
           context: path.join(__dirname, 'node_modules/reveal.js'),
           from: 'plugin',
           to: 'reveal.js/plugin'
+        },
+        {
+          from: 'dist/mermaid.min.js',
+          context: path.join(__dirname, 'node_modules/mermaid'),
+          // Must not land in public/build — EsbuildPlugin would re-minify and break globals.
+          to: path.join(__dirname, 'public/js/vendor/mermaid.min.js'),
+          force: true
         }
       ]
     }),

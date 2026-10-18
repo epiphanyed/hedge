@@ -14,7 +14,7 @@
     "standard": "echo 'standard is no longer being used, use `npm run eslint` instead!' && exit 1",
     "dev": "webpack --config webpack.dev.js --progress --watch",
     "heroku-prebuild": "bin/heroku",
-    "build": "webpack --config webpack.prod.js --progress",
+    "build": "webpack --config webpack.prod.js --progress && node scripts/verify-mermaid-vendor.js",
     "start": "node app.js"
   },
   "dependencies": {
@@ -189,7 +189,7 @@
     "less-loader": "7.3.0",
     "list.js": "2.3.1",
     "mathjax": "2.7.9",
-    "mermaid": "9.1.7",
+    "mermaid": "12.2.0",
     "mini-css-extract-plugin": "1.6.2",
     "mocha": "11.1.0",
     "mock-require": "3.0.3",

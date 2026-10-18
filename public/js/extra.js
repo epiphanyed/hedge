@@ -8,6 +8,7 @@ import { saveAs } from 'file-saver'
 import escapeHTML from 'escape-html'
 
 import getUIElements from './lib/editor/ui-elements'
+import { sameOriginApi } from './lib/config/index'
 import { manimHighlightRender, processManimBlocks, exportManimBlocks } from './menmen-manim'
 import { processGeo3dBlocks } from './menmen-geo3d'
 import { processChemBlocks } from './menmen-chem'
@@ -253,6 +254,88 @@ function replaceExtraTags (html) {
   return html
 }
 
+let mermaidInitialized = false
+let mermaidRenderSeq = 0
+let mermaidScriptPromise = null
+
+function getMermaidApi () {
+  return window.mermaid || globalThis.mermaid
+}
+
+const MERMAID_ASSET_VERSION = '12.2.0'
+
+function mermaidScriptCandidates () {
+  const urls = []
+  const query = `?v=${MERMAID_ASSET_VERSION}`
+  const paths = [
+    `/js/vendor/mermaid.min.js${query}`,
+    `/build/mermaid.min.js${query}`
+  ]
+  paths.forEach((assetPath) => {
+    try {
+      urls.push(new URL(sameOriginApi(assetPath), window.location.href).href)
+    } catch (err) {
+      /* ignore */
+    }
+    if (typeof serverurl === 'string' && serverurl) {
+      urls.push(`${serverurl.replace(/\/$/, '')}${assetPath}`)
+    }
+  })
+  return urls.filter((url, index, list) => url && list.indexOf(url) === index)
+}
+
+function loadMermaidScriptFromUrl (url) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script')
+    script.src = url
+    script.setAttribute('data-menmen-mermaid', '1')
+    script.onload = () => {
+      const api = getMermaidApi()
+      if (api) {
+        resolve(api)
+      } else {
+        reject(new Error(`mermaid failed to load (${url})`))
+      }
+    }
+    script.onerror = () => reject(new Error(`mermaid script failed to load (${url})`))
+    document.head.appendChild(script)
+  })
+}
+
+function loadMermaidScript () {
+  const existing = getMermaidApi()
+  if (existing) {
+    return Promise.resolve(existing)
+  }
+  if (!mermaidScriptPromise) {
+    mermaidScriptPromise = (async () => {
+      const urls = mermaidScriptCandidates()
+      let lastError = new Error('mermaid failed to load')
+      for (const url of urls) {
+        try {
+          return await loadMermaidScriptFromUrl(url)
+        } catch (err) {
+          lastError = err
+        }
+      }
+      throw lastError
+    })()
+  }
+  return mermaidScriptPromise
+}
+
+function reportMermaidError ($value, err) {
+  let errormessage = err
+  if (err && err.str) {
+    errormessage = err.str
+  } else if (err && err.message) {
+    errormessage = err.message
+  }
+  $value.unwrap()
+  $value.parent().append(`<div class="alert alert-warning">${escapeHTML(String(errormessage))}</div>`)
+  console.warn(errormessage)
+}
+
 // dynamic event or object binding here
 export function finishView (view) {
   // todo list
@@ -377,28 +460,30 @@ export function finishView (view) {
       console.warn(err)
     }
   })
-  // mermaid
+  // mermaid — copy to /build/mermaid.min.js; must run as global script (not webpack module)
   const mermaids = view.find('div.mermaid.raw').removeClass('raw')
   mermaids.each((key, value) => {
     const $value = $(value)
     const $ele = $(value).closest('pre')
-    require.ensure([], function (require) {
-      try {
-        const mermaid = require('mermaid').default
-        mermaid.startOnLoad = false
-        mermaid.mermaidAPI.parse($value.text())
-        $ele.addClass('mermaid')
-        $ele.text($value.text())
-        mermaid.init(undefined, $ele)
-      } catch (err) {
-        let errormessage = err
-        if (err.str) {
-          errormessage = err.str
-        }
-        $value.unwrap()
-        $value.parent().append(`<div class="alert alert-warning">${escapeHTML(errormessage)}</div>`)
-        console.warn(errormessage)
+    const code = $value.text()
+    loadMermaidScript().then((mermaid) => {
+      if (!mermaidInitialized) {
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: 'strict'
+        })
+        mermaidInitialized = true
       }
+      const renderId = `menmen-mermaid-${mermaidRenderSeq++}`
+      return mermaid.parse(code).then(() => {
+        return mermaid.render(renderId, code, $ele[0])
+      }).then(({ svg, bindFunctions }) => {
+        $ele.addClass('mermaid menmen-mermaid-zoomable')
+        $ele.html(svg)
+        if (bindFunctions) bindFunctions($ele[0])
+      })
+    }).catch((err) => {
+      reportMermaidError($value, err)
     })
   })
   // abc.js
