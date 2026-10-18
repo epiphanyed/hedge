@@ -4,6 +4,57 @@
 .mermaid .label {
   color: #333;
 }
+
+.markdown-body pre.mermaid svg .edgeLabel foreignObject,
+.markdown-body pre.mermaid svg .cluster-label foreignObject,
+.markdown-body pre.mermaid svg g.label foreignObject {
+  overflow: visible !important;
+}
+
+.markdown-body pre.mermaid svg foreignObject div,
+.markdown-body pre.mermaid svg .nodeLabel {
+  font-family: "Source Sans Pro", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Helvetica Neue", Arial, sans-serif;
+}
+
+.markdown-body pre.mermaid svg g.node foreignObject {
+  overflow: visible !important;
+}
+
+.markdown-body pre.mermaid svg .node foreignObject .nodeLabel,
+.markdown-body pre.mermaid svg .node foreignObject .nodeLabel span,
+.markdown-body pre.mermaid svg g.node foreignObject p {
+  text-align: center !important;
+  line-height: 1.3;
+  overflow: visible;
+  margin: 0 !important;
+  padding: 0 !important;
+  min-height: 0 !important;
+}
+
+.markdown-body pre.mermaid svg g.node foreignObject .nodeLabel,
+.markdown-body pre.mermaid svg g.node foreignObject .nodeLabel span {
+  display: block !important;
+  width: auto !important;
+  max-width: 100% !important;
+}
+
+.markdown-body pre.mermaid svg g.node foreignObject > div {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
+  height: 100% !important;
+  overflow: visible !important;
+  text-align: center !important;
+}
+
+.markdown-body pre.mermaid svg .edgeLabel .edgeLabel,
+.markdown-body pre.mermaid svg .edgeLabel span {
+  max-width: none !important;
+  white-space: normal;
+}
 .mermaid .node rect,
 .mermaid .node circle,
 .mermaid .node ellipse,
@@ -14,6 +65,23 @@
 }
 .mermaid .edgePath .path {
   stroke: #333333;
+}
+
+.markdown-body pre.mermaid svg .flowchart-link,
+.markdown-body pre.mermaid svg g.edgePath path,
+.markdown-body pre.mermaid svg g.edgePaths path {
+  stroke: #333333;
+  fill: none;
+}
+
+.markdown-body pre.mermaid svg marker path,
+.markdown-body pre.mermaid svg marker .arrowheadPath {
+  fill: #333333 !important;
+  stroke: #333333 !important;
+}
+
+.markdown-body pre.mermaid svg defs marker {
+  overflow: visible;
 }
 .mermaid .edgeLabel {
   background-color: #e8e8e8;
@@ -255,7 +323,7 @@
 
 */
 .mermaid .node text {
-  font-family: 'trebuchet ms', verdana, arial;
+  font-family: "Source Sans Pro", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Helvetica Neue", Arial, sans-serif;
   font-size: 14px;
 }
 .mermaid div.mermaidTooltip {

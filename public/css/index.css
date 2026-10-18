@@ -209,6 +209,10 @@ body:not(.night) .night {
     overflow-x: hidden;
     overflow-y: auto;
 }
+
+.ui-view-area.ui-scrollable {
+    overflow-x: auto;
+}
 .ui-status * {
     font-size: 16px !important;
 }

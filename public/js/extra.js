@@ -13,6 +13,12 @@ import { manimHighlightRender, processManimBlocks, exportManimBlocks } from './m
 import { processGeo3dBlocks } from './menmen-geo3d'
 import { processChemBlocks } from './menmen-chem'
 import { bindPreviewImageLightbox } from './menmen-image-lightbox'
+import {
+  applyMenmenMermaidLightboxPostRender,
+  computeMermaidLightboxPanZoomOpts,
+  getMenmenMermaidRenderHost,
+  scheduleMenmenMermaidPostRender
+} from './menmen-mermaid-layout'
 import { processCellvizBlocks } from './menmen-cellviz'
 import { processAsyBlocks } from './menmen-asy'
 import { processHwReferences } from './menmen-hw-ref'
@@ -255,6 +261,7 @@ function replaceExtraTags (html) {
 }
 
 let mermaidInitialized = false
+const MERMAID_INIT_VERSION = 22
 let mermaidRenderSeq = 0
 let mermaidScriptPromise = null
 
@@ -263,6 +270,56 @@ function getMermaidApi () {
 }
 
 const MERMAID_ASSET_VERSION = '12.2.0'
+const MERMAID_FONT_FAMILY =
+  '"Source Sans Pro", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Helvetica Neue", Arial, sans-serif'
+
+function getMermaidInitializeConfig () {
+  return {
+    startOnLoad: false,
+    securityLevel: 'strict',
+    useMaxWidth: true,
+    fontFamily: MERMAID_FONT_FAMILY,
+    themeVariables: {
+      fontFamily: MERMAID_FONT_FAMILY,
+      fontSize: '14px',
+      lineColor: '#333333',
+      arrowheadColor: '#333333'
+    },
+    themeCSS: `
+      .nodeLabel, .nodeLabel span, .nodeLabel p, foreignObject div {
+        font-family: ${MERMAID_FONT_FAMILY} !important;
+        line-height: 1.35 !important;
+        max-width: none !important;
+        white-space: nowrap !important;
+      }
+      .edgeLabel, .edgeLabel span, .cluster-label span {
+        font-family: ${MERMAID_FONT_FAMILY} !important;
+        line-height: 1.35 !important;
+      }
+    `,
+    flowchart: {
+      htmlLabels: true,
+      padding: 12,
+      useMaxWidth: true
+    }
+  }
+}
+
+function whenDocumentFontsReady () {
+  if (!document.fonts || !document.fonts.ready) {
+    return Promise.resolve()
+  }
+  const loads = [
+    document.fonts.ready,
+    document.fonts.load('16px "Source Sans Pro"').catch(() => {}),
+    document.fonts.load('16px "PingFang SC"').catch(() => {}),
+    document.fonts.load('16px "Microsoft YaHei"').catch(() => {})
+  ]
+  return Promise.race([
+    Promise.all(loads),
+    new Promise((resolve) => window.setTimeout(resolve, 2500))
+  ])
+}
 
 function mermaidScriptCandidates () {
   const urls = []
@@ -322,6 +379,36 @@ function loadMermaidScript () {
     })()
   }
   return mermaidScriptPromise
+}
+
+function ensureMenmenMermaidReady () {
+  return loadMermaidScript()
+    .then((mermaid) => whenDocumentFontsReady().then(() => mermaid))
+    .then((mermaid) => {
+      if (!mermaidInitialized || window.__menmenMermaidInitVer !== MERMAID_INIT_VERSION) {
+        mermaid.initialize(getMermaidInitializeConfig())
+        window.__menmenMermaidInitVer = MERMAID_INIT_VERSION
+        mermaidInitialized = true
+      }
+      return mermaid
+    })
+}
+
+function renderMenmenMermaidHtml (code) {
+  return ensureMenmenMermaidReady().then((mermaid) => {
+    const renderId = `menmen-mermaid-lb-${mermaidRenderSeq++}`
+    const renderHost = getMenmenMermaidRenderHost(
+      document.querySelector('.menmen-img-lightbox-stage') || null
+    )
+    return mermaid.parse(code).then(() => mermaid.render(renderId, code, renderHost))
+  })
+}
+
+if (typeof window !== 'undefined') {
+  window.ensureMenmenMermaidReady = ensureMenmenMermaidReady
+  window.renderMenmenMermaidHtml = renderMenmenMermaidHtml
+  window.__menmenApplyMermaidLightboxLayout = applyMenmenMermaidLightboxPostRender
+  window.computeMermaidLightboxPanZoomOpts = computeMermaidLightboxPanZoomOpts
 }
 
 function reportMermaidError ($value, err) {
@@ -466,21 +553,29 @@ export function finishView (view) {
     const $value = $(value)
     const $ele = $(value).closest('pre')
     const code = $value.text()
-    loadMermaidScript().then((mermaid) => {
-      if (!mermaidInitialized) {
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: 'strict'
-        })
+    loadMermaidScript().then((mermaid) => whenDocumentFontsReady().then(() => mermaid)).then((mermaid) => {
+      if (!mermaidInitialized || window.__menmenMermaidInitVer !== MERMAID_INIT_VERSION) {
+        mermaid.initialize(getMermaidInitializeConfig())
+        window.__menmenMermaidInitVer = MERMAID_INIT_VERSION
         mermaidInitialized = true
       }
       const renderId = `menmen-mermaid-${mermaidRenderSeq++}`
+      const renderHost = getMenmenMermaidRenderHost($ele[0] || null)
       return mermaid.parse(code).then(() => {
-        return mermaid.render(renderId, code, $ele[0])
+        return mermaid.render(renderId, code, renderHost)
       }).then(({ svg, bindFunctions }) => {
         $ele.addClass('mermaid menmen-mermaid-zoomable')
+        if ($ele[0]) {
+          $ele[0].setAttribute('data-menmen-mermaid-source', code)
+        }
         $ele.html(svg)
+        const svgEl = $ele.find('svg')[0]
+        if (svgEl) {
+          const vb = svgEl.getAttribute('viewBox')
+          if (vb) svgEl.setAttribute('data-menmen-original-vb', vb)
+        }
         if (bindFunctions) bindFunctions($ele[0])
+        scheduleMenmenMermaidPostRender($ele[0])
       })
     }).catch((err) => {
       reportMermaidError($value, err)

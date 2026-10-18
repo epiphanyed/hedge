@@ -108,11 +108,30 @@
   }
 }
 
+.chem-container.menmen-card-shell {
+  width: fit-content;
+  max-width: 100%;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.chem-container .menmen-card-body {
+  min-height: 0;
+}
+
+.chem-container.menmen-card-shell:has(.tab-3d.active),
+.chem-container.menmen-card-shell:has(.tab-tex.active),
+.chem-container.menmen-card-shell:has(.tab-source.active) {
+  width: 100%;
+  max-width: min(100%, 520px);
+}
+
 .chem-container .tab-2d.active {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 280px;
+  min-height: 0;
+  padding: 16px 20px;
 }
 
 .chem-container .tab-2d img.chem-2d-img {

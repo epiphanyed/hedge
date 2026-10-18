@@ -1,5 +1,11 @@
 'use strict'
 
+import {
+  applyMenmenMermaidLightboxPostRender,
+  computeMermaidLightboxPanZoomOpts,
+  getMermaidSvgNaturalSize
+} from './menmen-mermaid-layout'
+
 let overlay = null
 let wheelHandler = null
 let panWinMove = null
@@ -67,11 +73,26 @@ function onKeydown (e) {
   if (e.key === 'Escape') closeMenmenImageLightbox()
 }
 
+function touchPairDistance (touches) {
+  if (!touches || touches.length < 2) return 0
+  const dx = touches[0].clientX - touches[1].clientX
+  const dy = touches[0].clientY - touches[1].clientY
+  return Math.hypot(dx, dy)
+}
+
+function touchPairMid (touches) {
+  return {
+    x: (touches[0].clientX + touches[1].clientX) / 2,
+    y: (touches[0].clientY + touches[1].clientY) / 2
+  }
+}
+
 function attachLightboxPanZoom (stage, panEl, overlayEl, panZoomOpts = {}) {
   let scale = typeof panZoomOpts.initialScale === 'number' ? panZoomOpts.initialScale : 1
-  let panX = 0
-  let panY = 0
+  let panX = typeof panZoomOpts.initialPanX === 'number' ? panZoomOpts.initialPanX : 0
+  let panY = typeof panZoomOpts.initialPanY === 'number' ? panZoomOpts.initialPanY : 0
   let drag = null
+  let pinch = null
   let moved = false
 
   const applyView = () => {
@@ -111,10 +132,24 @@ function attachLightboxPanZoom (stage, panEl, overlayEl, panZoomOpts = {}) {
   overlayEl.addEventListener('wheel', wheelHandler, { passive: false })
 
   const onPointerDown = (e) => {
-    if (e.button != null && e.button !== 0 && !(e.touches && e.touches.length)) return
     if (e.target && e.target.closest && e.target.closest('.menmen-img-lightbox-close')) return
+    if (e.touches && e.touches.length >= 2) {
+      e.preventDefault()
+      e.stopPropagation()
+      drag = null
+      const mid = touchPairMid(e.touches)
+      pinch = {
+        lastDist: touchPairDistance(e.touches),
+        lastMid: mid
+      }
+      moved = false
+      setGrabbing(true)
+      return
+    }
+    if (e.button != null && e.button !== 0 && !(e.touches && e.touches.length)) return
     e.preventDefault()
     e.stopPropagation()
+    pinch = null
     const pt = pointFromEvent(e)
     drag = { id: pt.id, x: pt.x, y: pt.y, panX, panY }
     moved = false
@@ -124,6 +159,30 @@ function attachLightboxPanZoom (stage, panEl, overlayEl, panZoomOpts = {}) {
     setGrabbing(true)
   }
   const onPointerMove = (e) => {
+    if (e.touches && e.touches.length >= 2) {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!pinch) {
+        pinch = {
+          lastDist: touchPairDistance(e.touches),
+          lastMid: touchPairMid(e.touches)
+        }
+      }
+      const dist = touchPairDistance(e.touches)
+      const mid = touchPairMid(e.touches)
+      if (pinch.lastDist > 0) {
+        zoomAt(mid.x, mid.y, scale * (dist / pinch.lastDist))
+      }
+      if (pinch.lastMid) {
+        panX += mid.x - pinch.lastMid.x
+        panY += mid.y - pinch.lastMid.y
+        applyView()
+      }
+      pinch.lastDist = dist
+      pinch.lastMid = mid
+      moved = true
+      return
+    }
     if (!drag) return
     const pt = pointFromEvent(e)
     if (pt.id !== 'touch' && drag.id !== 'mouse' && pt.id !== drag.id) return
@@ -137,7 +196,12 @@ function attachLightboxPanZoom (stage, panEl, overlayEl, panZoomOpts = {}) {
     applyView()
   }
   const endDrag = (e) => {
-    if (!drag) return
+    if (e.touches && e.touches.length >= 2) return
+    pinch = null
+    if (!drag) {
+      setGrabbing(false)
+      return
+    }
     const pt = e ? pointFromEvent(e) : null
     if (pt && pt.id !== 'touch' && drag.id !== 'mouse' && pt.id !== drag.id) return
     drag = null
@@ -203,7 +267,12 @@ function mountMenmenLightbox (fillPanEl, resolvePanZoomOpts) {
   document.body.classList.add('menmen-img-lightbox-open')
 
   const panZoomOpts = resolvePanZoomOpts ? resolvePanZoomOpts(panEl, stage) : {}
-  attachLightboxPanZoom(stage, panEl, overlay, panZoomOpts)
+  if (panZoomOpts && typeof panZoomOpts.then === 'function') {
+    panZoomOpts.then((opts) => attachLightboxPanZoom(stage, panEl, overlay, opts || {}))
+      .catch(() => attachLightboxPanZoom(stage, panEl, overlay, {}))
+  } else {
+    attachLightboxPanZoom(stage, panEl, overlay, panZoomOpts || {})
+  }
 
   const onClose = (e) => {
     e.preventDefault()
@@ -222,68 +291,37 @@ function mountMenmenLightbox (fillPanEl, resolvePanZoomOpts) {
 function findMermaidPreviewRoot (el) {
   if (!el || !el.closest) return null
   const pre = el.closest('pre.mermaid')
-  if (!pre || !pre.querySelector('svg')) return null
-  return pre
+  if (!pre) return null
+  if (pre.querySelector('svg')) return pre
+  if (pre.getAttribute('data-menmen-mermaid-source')) return pre
+  return null
 }
 
-/** Mermaid 12 SVG 常为 width="100%"，脱离 pre 宽度后在灯箱里会缩成 0×0 */
-function cloneMermaidSvgForLightbox (sourceSvg) {
-  const clone = sourceSvg.cloneNode(true)
-  const vb = sourceSvg.viewBox && sourceSvg.viewBox.baseVal
-  let width = 0
-  let height = 0
-  if (vb && vb.width > 0 && vb.height > 0) {
-    width = vb.width
-    height = vb.height
-    clone.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.width} ${vb.height}`)
-  }
-  if (!(width > 0 && height > 0)) {
-    const rect = sourceSvg.getBoundingClientRect()
-    width = rect.width
-    height = rect.height
-  }
-  if (!(width > 0 && height > 0)) {
-    try {
-      const box = sourceSvg.getBBox()
-      if (box.width > 0 && box.height > 0) {
-        width = box.width
-        height = box.height
-        if (!clone.getAttribute('viewBox')) {
-          clone.setAttribute('viewBox', `${box.x} ${box.y} ${box.width} ${box.height}`)
-        }
-      }
-    } catch (err) {
-      /* svg may be detached */
+function renderMermaidLightboxWrap (code) {
+  const render = typeof window.renderMenmenMermaidHtml === 'function'
+    ? window.renderMenmenMermaidHtml(code)
+    : Promise.reject(new Error('mermaid renderer unavailable'))
+  return render.then(({ svg, bindFunctions }) => {
+    const wrap = document.createElement('div')
+    wrap.className = 'menmen-img-lightbox-svg'
+    wrap.setAttribute('data-menmen-mermaid', '1')
+    wrap.innerHTML = svg
+    const svgEl = wrap.querySelector('svg')
+    if (svgEl) {
+      const vb = svgEl.getAttribute('viewBox')
+      if (vb) svgEl.setAttribute('data-menmen-original-vb', vb)
     }
-  }
-  if (width > 0 && height > 0) {
-    clone.setAttribute('width', String(Math.round(width)))
-    clone.setAttribute('height', String(Math.round(height)))
-  }
-  clone.removeAttribute('style')
-  clone.setAttribute('preserveAspectRatio', 'xMidYMid meet')
-  return clone
+    if (bindFunctions) bindFunctions(wrap)
+    return wrap
+  })
+}
+
+function cloneMermaidSvgForLightbox (sourceSvg) {
+  return sourceSvg.cloneNode(true)
 }
 
 function computeMermaidLightboxFitScale (panEl, stage) {
-  const svg = panEl.querySelector('.menmen-img-lightbox-svg svg')
-  if (!svg) return {}
-  const vb = svg.viewBox && svg.viewBox.baseVal
-  let w = svg.width && svg.width.baseVal ? svg.width.baseVal.value : 0
-  let h = svg.height && svg.height.baseVal ? svg.height.baseVal.value : 0
-  if (!(w > 0 && h > 0) && vb && vb.width > 0 && vb.height > 0) {
-    w = vb.width
-    h = vb.height
-  }
-  if (!(w > 0 && h > 0)) {
-    const rect = svg.getBoundingClientRect()
-    w = rect.width
-    h = rect.height
-  }
-  if (!(w > 0 && h > 0)) return {}
-  const maxW = stage.clientWidth * 0.92
-  const maxH = stage.clientHeight * 0.85
-  return { initialScale: Math.min(maxW / w, maxH / h, 1) }
+  return computeMermaidLightboxPanZoomOpts(panEl, stage)
 }
 
 export function openMenmenImageLightbox (img) {
@@ -299,14 +337,37 @@ export function openMenmenImageLightbox (img) {
 export function openMenmenMermaidLightbox (pre) {
   const root = pre && pre.querySelector ? pre : findMermaidPreviewRoot(pre)
   if (!root) return
-  const svg = root.querySelector('svg')
-  if (!svg) return
+  const code = root.getAttribute('data-menmen-mermaid-source')
+  if (!code) {
+    const svg = root.querySelector('svg')
+    if (!svg) return
+    mountMenmenLightbox((panEl) => {
+      const wrap = document.createElement('div')
+      wrap.className = 'menmen-img-lightbox-svg'
+      wrap.appendChild(cloneMermaidSvgForLightbox(svg))
+      panEl.appendChild(wrap)
+    }, (panEl, stage) => {
+      const wrap = panEl.querySelector('.menmen-img-lightbox-svg')
+      if (wrap) applyMenmenMermaidLightboxPostRender(wrap)
+      return computeMermaidLightboxFitScale(panEl, stage)
+    })
+    return
+  }
   mountMenmenLightbox((panEl) => {
-    const wrap = document.createElement('div')
-    wrap.className = 'menmen-img-lightbox-svg'
-    wrap.appendChild(cloneMermaidSvgForLightbox(svg))
-    panEl.appendChild(wrap)
-  }, computeMermaidLightboxFitScale)
+    const loading = document.createElement('div')
+    loading.className = 'menmen-img-lightbox-svg menmen-mermaid-lightbox-loading'
+    loading.textContent = '加载图表…'
+    panEl.appendChild(loading)
+  }, (panEl, stage) => {
+    return renderMermaidLightboxWrap(code).then((wrap) => {
+      const loading = panEl.querySelector('.menmen-mermaid-lightbox-loading')
+      if (loading) loading.replaceWith(wrap)
+      else panEl.appendChild(wrap)
+      const layout = window.__menmenApplyMermaidLightboxLayout || applyMenmenMermaidLightboxPostRender
+      layout(wrap)
+      return computeMermaidLightboxFitScale(panEl, stage)
+    })
+  })
 }
 
 function onPreviewDblClick (e) {

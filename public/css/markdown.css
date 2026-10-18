@@ -157,10 +157,47 @@
 .markdown-body pre.flow-chart > svg,
 .markdown-body pre.sequence-diagram > svg,
 .markdown-body pre.graphviz > svg,
-.markdown-body pre.mermaid > svg,
 .markdown-body pre.abc > svg {
     max-width: 100%;
     height: 100%;
+}
+
+.markdown-body pre.mermaid > svg {
+    width: auto;
+    max-width: 100%;
+    height: auto;
+    max-height: min(75vh, 880px);
+    display: block;
+    margin-left: auto;
+    margin-right: auto;
+    overflow: visible;
+}
+
+.markdown-body pre.mermaid.menmen-mermaid-zoomable {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow-x: auto;
+    overflow-y: visible;
+    padding-bottom: 12px;
+    -webkit-overflow-scrolling: touch;
+}
+
+/* 分栏预览 .ui-scrollable 默认 overflow-x:hidden，宽图会被裁切 */
+.ui-scrollable .markdown-body pre.mermaid.menmen-mermaid-zoomable,
+.ui-view-area.ui-scrollable .markdown-body pre.mermaid.menmen-mermaid-zoomable {
+    overflow-x: auto;
+    overflow-y: visible;
+}
+
+.ui-view-area.ui-scrollable .markdown-body {
+    min-width: 0;
+    overflow-x: visible;
+}
+
+.night .markdown-body pre.mermaid.menmen-mermaid-zoomable {
+    filter: none !important;
 }
 
 .night .markdown-body .abc {
