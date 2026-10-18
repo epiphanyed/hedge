@@ -621,8 +621,13 @@
         var fo = nodeG.querySelector('foreignObject')
         if (fo) expandForeignObjectToContent(fo, NODE_SHAPE_SELECTOR)
       })
-      svg.querySelectorAll('.edgeLabel foreignObject, .cluster-label foreignObject').forEach(function (fo) {
+      svg.querySelectorAll('.edgeLabel foreignObject').forEach(function (fo) {
         expandForeignObjectToContent(fo, null, false)
+      })
+      svg.querySelectorAll('.cluster-label p, .cluster-label span, .cluster-label .nodeLabel').forEach(function (el) {
+        el.style.margin = '0'
+        el.style.padding = '0'
+        el.style.lineHeight = '1.35'
       })
       svg.setAttribute('data-menmen-layout-done', '1')
     }

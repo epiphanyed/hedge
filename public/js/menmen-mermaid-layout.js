@@ -343,6 +343,40 @@ function expandForeignObjectToContent (fo, shapeSelector, { nowrap = true } = {}
   fo.style.overflow = 'hidden'
 }
 
+function resetClusterLabelTextStyles (svg) {
+  svg.querySelectorAll('.cluster-label p, .cluster-label span, .cluster-label .nodeLabel').forEach((el) => {
+    el.style.margin = '0'
+    el.style.padding = '0'
+    el.style.lineHeight = '1.35'
+  })
+}
+
+/** 标题贴在 subgraph 上边框上时下移，避免笔画压线。已在框内则不动 */
+function nudgeClusterLabelsBelowBorder (svg) {
+  const vb = svg.viewBox && svg.viewBox.baseVal
+  const svgRect = svg.getBoundingClientRect()
+  if (!vb || !(vb.height > 0) || !(svgRect.height > 1)) return
+  const scaleY = vb.height / svgRect.height
+  const pad = 8
+  svg.querySelectorAll('g.cluster').forEach((cluster) => {
+    const rect = Array.from(cluster.children).find((el) => el.localName === 'rect')
+    const label = Array.from(cluster.children).find((el) => el.classList && el.classList.contains('cluster-label'))
+    if (!rect || !label) return
+    if (!label.hasAttribute('data-menmen-label-tf')) {
+      label.setAttribute('data-menmen-label-tf', label.getAttribute('transform') || '')
+    }
+    const base = label.getAttribute('data-menmen-label-tf')
+    label.setAttribute('transform', base)
+    const rectTop = rect.getBoundingClientRect().top
+    const labelTop = label.getBoundingClientRect().top
+    const overlap = (rectTop - labelTop) * scaleY
+    if (overlap > 0.5) {
+      const dy = overlap + pad
+      label.setAttribute('transform', `${base} translate(0, ${dy.toFixed(2)})`.trim())
+    }
+  })
+}
+
 function expandMermaidNodeAndEdgeBoxes (svg) {
   if (svg.getAttribute('data-menmen-layout-done') === '1') return
   clearMermaidLabelWidthCaps(svg)
@@ -353,9 +387,10 @@ function expandMermaidNodeAndEdgeBoxes (svg) {
     expandForeignObjectToContent(fo, NODE_SHAPE_SELECTOR)
   })
 
-  svg.querySelectorAll('.edgeLabel foreignObject, .cluster-label foreignObject').forEach((fo) => {
+  svg.querySelectorAll('.edgeLabel foreignObject').forEach((fo) => {
     expandForeignObjectToContent(fo, null, { nowrap: false })
   })
+  resetClusterLabelTextStyles(svg)
 
   svg.setAttribute('data-menmen-layout-done', '1')
 }
@@ -645,6 +680,7 @@ function runMermaidPostLayoutPass (rootEl, { lightbox = false } = {}) {
     fitMermaidViewBoxToContent(svg, 20)
     finalizeMermaidSvgDisplay(svg)
   }
+  nudgeClusterLabelsBelowBorder(svg)
 }
 
 export function scheduleMenmenMermaidPostRender (rootEl) {
@@ -679,4 +715,5 @@ export function applyMenmenMermaidLightboxPostRender (rootEl) {
   svg.removeAttribute('data-menmen-vb-padded')
   fitMermaidViewBoxToContent(svg, 32)
   finalizeMermaidSvgForLightbox(svg)
+  nudgeClusterLabelsBelowBorder(svg)
 }

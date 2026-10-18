@@ -11,6 +11,15 @@
   overflow: visible !important;
 }
 
+/* .markdown-body p 有 16px 下边距，会把 subgraph 标题撑高后再被居中顶到边框上 */
+.markdown-body pre.mermaid svg .cluster-label p,
+.markdown-body pre.mermaid svg .cluster-label span,
+.markdown-body pre.mermaid svg .cluster-label .nodeLabel {
+  margin: 0 !important;
+  padding: 0 !important;
+  line-height: 1.35 !important;
+}
+
 .markdown-body pre.mermaid svg foreignObject div,
 .markdown-body pre.mermaid svg .nodeLabel {
   font-family: "Source Sans Pro", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Helvetica Neue", Arial, sans-serif;
@@ -86,12 +95,7 @@
 .mermaid .edgeLabel {
   background-color: #e8e8e8;
 }
-.mermaid .cluster rect {
-  fill: #ffffde !important;
-  rx: 4 !important;
-  stroke: #aaaa33 !important;
-  stroke-width: 1px !important;
-}
+/* 子图填充/描边用 Mermaid theme 与 classDef。此前 !important 黄底会盖掉预览，灯箱不在 .mermaid 下所以颜色不同 */
 .mermaid .cluster text {
   fill: #333;
 }
