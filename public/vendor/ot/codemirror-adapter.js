@@ -376,7 +376,7 @@ ot.CodeMirrorAdapter = (function (global) {
 
     return CodeMirrorAdapter;
 
-}(this));
+}(typeof window !== 'undefined' ? window : this));
 
 function hex2rgb(hex) {
     if (hex[0] == "#") hex = hex.substr(1);

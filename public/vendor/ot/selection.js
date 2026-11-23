@@ -109,7 +109,7 @@ ot.Selection = (function (global) {
 
   return Selection;
 
-}(this));
+}(typeof window !== 'undefined' ? window : this));
 
 // Export for CommonJS
 if (typeof module === 'object') {

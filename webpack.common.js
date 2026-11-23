@@ -138,13 +138,9 @@ module.exports = {
           from: 'plugin',
           to: 'reveal.js/plugin'
         },
-        {
-          from: 'dist/mermaid.min.js',
-          context: path.join(__dirname, 'node_modules/mermaid'),
-          // Must not land in public/build — EsbuildPlugin would re-minify and break globals.
-          to: path.join(__dirname, 'public/js/vendor/mermaid.min.js'),
-          force: true
-        }
+        // mermaid：勿从 node_modules 覆盖 public/js/vendor/mermaid.min.js。
+        // 该文件是 menmen 定制包（含 __esbuild_esm_mermaid_nm）；CopyPlugin force 会换成
+        // 上游 UMD，导致 verify-mermaid-vendor 失败且运行时加载错误。由仓库托管 vendor。
       ]
     }),
     new MiniCssExtractPlugin({

@@ -2366,7 +2366,8 @@ const socket = io.connect({
     noteId: noteid
   },
   timeout: 5000, // 5 secs to timeout,
-  reconnectionAttempts: 20 // retry 20 times on connect failed
+  reconnectionAttempts: 20, // retry 20 times on connect failed
+  withCredentials: true
 })
 // overwrite original event for checking login state
 const on = socket.on
@@ -2397,7 +2398,18 @@ socket.on('info', function (data) {
 })
 socket.on('error', function (data) {
   console.error(data)
-  if (data.message && data.message.indexOf('AUTH failed') === 0) {
+  // socket.io 中间件拒绝时，客户端可能收到 Error 或纯字符串
+  const msg = (data && data.message) ? String(data.message) : (typeof data === 'string' ? data : '')
+  if (msg.indexOf('AUTH failed') === 0) {
+    // 首次：强制整页重载以重新走 ?ticket= / Set-Cookie，避免编辑态永远转圈
+    try {
+      if (!window.sessionStorage.getItem('menmen-auth-reload')) {
+        window.sessionStorage.setItem('menmen-auth-reload', '1')
+        location.reload()
+        return
+      }
+      window.sessionStorage.removeItem('menmen-auth-reload')
+    } catch (e) { /* private mode */ }
     location.href = serverurl + '/403'
   }
 })

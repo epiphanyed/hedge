@@ -164,6 +164,23 @@
   function pickPrimaryNightGroup ($) {
     var $groups = findNightGroups($)
     if (!$groups.length) return null
+    // Plato iframe / 窄窗：桌面 navbar-collapse 被折叠时仍挂在隐藏月亮旁会「图标消失」——优先可见的夜色按钮组
+    var $visible = $groups.filter(function () {
+      return $(this).is(':visible')
+    })
+    if ($visible.length) {
+      if (isMobileUa()) {
+        var $mobileVisible = $visible.filter(function () {
+          return $(this).closest('.nav-mobile, .visible-xs').length > 0
+        }).first()
+        if ($mobileVisible.length) return $mobileVisible
+      }
+      var $desktopVisible = $visible.filter(function () {
+        return $(this).closest('.nav-mobile, .visible-xs').length === 0
+      }).first()
+      if ($desktopVisible.length) return $desktopVisible
+      return $visible.first()
+    }
     if (isMobileUa()) {
       var $mobile = $groups.filter(function () {
         return $(this).closest('.nav-mobile, .visible-xs').length > 0
@@ -175,6 +192,26 @@
     }).first()
     if ($desktop.length) return $desktop
     return $groups.first()
+  }
+
+  /** 将已挂载的布局下拉挪到当前可见的月亮左侧（宽↔窄切换时） */
+  function relocateBesideVisible ($) {
+    if (!$ || !instances.length) return
+    if (document.body && document.body.classList.contains('menmen-reader-paged')) return
+    var $nightGroup = pickPrimaryNightGroup($)
+    if (!$nightGroup || !$nightGroup.length) return
+    var primary = primaryLayoutInstance()
+    if (!primary || !primary.$group || !primary.$group.length) return
+    if (primary.$group.next()[0] === $nightGroup[0]) return
+    if ($nightGroup.prev('.menmen-view-layout-group').length) return
+    var $menu = primary.$group.children('.menmen-view-layout-menu')
+    if ($nightGroup.closest('.nav-mobile, .visible-xs').length) {
+      $menu.addClass('dropdown-menu-right')
+    } else {
+      $menu.removeClass('dropdown-menu-right')
+    }
+    primary.$group.detach().insertBefore($nightGroup)
+    primary._pagedRestoreParent = primary.$group.parent()
   }
 
   function dedupeLayoutInstances () {
@@ -304,6 +341,7 @@
 
     mountBeside($, $nightGroup)
     dedupeLayoutInstances()
+    relocateBesideVisible($)
 
     if (!instances.length) {
       if (++bootTries < MAX_BOOT_TRIES) setTimeout(boot, 100)
@@ -315,6 +353,21 @@
     syncMobilePagedEntry()
     if (getLayout() === 'paged' || document.body.classList.contains('menmen-reader-paged')) {
       syncPagedLayoutDock(true)
+    }
+    if (!window.__menmenViewLayoutResizeBound) {
+      window.__menmenViewLayoutResizeBound = true
+      var relocateTimer = null
+      function scheduleRelocate () {
+        if (relocateTimer) clearTimeout(relocateTimer)
+        relocateTimer = setTimeout(function () {
+          var jq = window.jQuery || window.$
+          relocateBesideVisible(jq)
+        }, 80)
+      }
+      window.addEventListener('resize', scheduleRelocate)
+      if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+        window.visualViewport.addEventListener('resize', scheduleRelocate)
+      }
     }
     if (typeof MutationObserver !== 'undefined' && document.body) {
       var mo = new MutationObserver(function () { syncMobilePagedEntry() })

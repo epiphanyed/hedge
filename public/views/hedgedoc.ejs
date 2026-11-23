@@ -15,7 +15,7 @@
     if (typeof menmenCanEdit !== 'undefined' && menmenCanEdit) menmenBodyClass.push('menmen-can-edit');
     else if (typeof menmenCustomUI !== 'undefined' && menmenCustomUI) menmenBodyClass.push('menmen-readonly');
     if (menmenBodyClass.length) { %> class="<%= menmenBodyClass.join(' ') %>"<% } %>>
-    <script nonce="<%= cspNonce %>">(function(){try{var v=new URLSearchParams(location.search).get('canEdit');if(v==='1'){document.documentElement.classList.add('menmen-can-edit');document.body.classList.add('menmen-can-edit');document.documentElement.classList.remove('menmen-readonly');document.body.classList.remove('menmen-readonly');}else if(v==='0'){document.documentElement.classList.add('menmen-readonly');document.body.classList.add('menmen-readonly');document.documentElement.classList.remove('menmen-can-edit');document.body.classList.remove('menmen-can-edit');}}catch(e){}})();</script>
+    <script nonce="<%= cspNonce %>">(function(){try{var v=new URLSearchParams(location.search).get('canEdit');var html=document.documentElement;var granted=html.classList.contains('menmen-can-edit');var denied=html.classList.contains('menmen-readonly');function edit(on){html.classList.toggle('menmen-can-edit',on);document.body.classList.toggle('menmen-can-edit',on);html.classList.toggle('menmen-readonly',!on);document.body.classList.toggle('menmen-readonly',!on);}if(granted){edit(true);}else if(denied){edit(false);}else if(v==='1'){edit(true);}else if(v==='0'){edit(false);}}catch(e){}})();</script>
     <%- include('hedgedoc/header') %>
     <%- include('hedgedoc/body') %>
     <%- include('hedgedoc/footer') %>

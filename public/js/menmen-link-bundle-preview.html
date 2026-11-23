@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>气泡到侧栏的连线预览</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      font: 14px/1.45 "Segoe UI", "PingFang SC", sans-serif;
+      color: #0f172a;
+      background: #eef3f8;
+    }
+    #links {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 5;
+      overflow: visible;
+    }
+    .stage { height: 100%; display: flex; }
+    .doc {
+      flex: 1;
+      min-width: 0;
+      padding: 48px 28px;
+      position: relative;
+    }
+    #bubble {
+      position: fixed;
+      left: 7%;
+      width: 46%;
+      top: 180px;
+      height: 54px;
+      border: 1px solid rgba(122, 156, 198, 0.95);
+      background: rgba(224, 242, 254, 0.72);
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: grab;
+      user-select: none;
+      z-index: 2;
+    }
+    #bubble:active { cursor: grabbing; }
+    #bubble b { font-weight: 600; }
+    #panel {
+      width: 380px;
+      max-width: 46vw;
+      background: #fff;
+      border-left: 1px solid #e2e8f0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      z-index: 6;
+      box-shadow: -8px 0 24px rgba(15, 23, 42, 0.06);
+    }
+    #panel.collapsed { width: 0; border: 0; overflow: hidden; }
+    #split {
+      position: absolute;
+      left: -6px;
+      top: 0;
+      bottom: 0;
+      width: 12px;
+      cursor: col-resize;
+    }
+    header, footer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 14px;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    footer { border-bottom: 0; border-top: 1px solid #e2e8f0; color: #64748b; font-size: 12px; }
+    header strong { flex: 1; }
+    button {
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      border-radius: 8px;
+      padding: 4px 10px;
+      cursor: pointer;
+      color: inherit;
+    }
+    #list { overflow: auto; flex: 1; padding: 8px 12px 16px; }
+    .group { border-top: 1px solid #e2e8f0; padding-top: 6px; margin-top: 6px; }
+    .group > button { width: 100%; text-align: left; border: 0; background: transparent; font-weight: 650; padding: 6px 0; }
+    .item {
+      margin: 6px 0;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #f8fafc;
+    }
+    .hint { position: fixed; left: 16px; bottom: 14px; color: #64748b; font-size: 12px; z-index: 7; }
+  </style>
+</head>
+<body>
+  <svg id="links" aria-hidden="true"></svg>
+  <div class="stage">
+    <div class="doc">
+      <div id="bubble"><b>未入库 / 可右键锚定</b></div>
+    </div>
+    <aside id="panel">
+      <div id="split"></div>
+      <header>
+        <strong>公式与代码实证</strong>
+        <button id="fold" type="button">收起</button>
+      </header>
+      <div id="list">
+        <div class="group" data-open="1">
+          <button type="button">▼ 1. 提取源与核心函数</button>
+          <div class="pane">
+            <div class="item" id="src-algo">算法归属</div>
+            <div class="item" id="src-fn">函数标识</div>
+          </div>
+        </div>
+        <div class="group" data-open="1">
+          <button type="button">▼ 2. 输入 / 输出参数字典</button>
+          <div class="pane">
+            <div class="item" id="sym-y">y · OUT</div>
+            <div class="item" id="sym-a">A · IN</div>
+            <div class="item" id="sym-omega">ω · IN</div>
+            <div class="item" id="sym-t">t · IN</div>
+            <div class="item" id="sym-phi">φ · IN</div>
+            <div class="item" id="sym-c">C · IN</div>
+          </div>
+        </div>
+        <div class="group" data-open="1">
+          <button type="button">▼ 3. 代数流向</button>
+          <div class="pane">
+            <div class="item" id="flow">代数流向</div>
+            <div class="item" id="ops">算子集合</div>
+          </div>
+        </div>
+        <div class="group" data-open="1">
+          <button type="button">▼ 4. 代码实证</button>
+          <div class="pane">
+            <div class="item" id="real-1">已实证 · wave.py:12-40</div>
+            <div class="item" id="real-2">反例 · wave.py:88-96</div>
+          </div>
+        </div>
+      </div>
+      <footer>拖动气泡、滚动列表或折叠分组，曲线会跟着重算。</footer>
+    </aside>
+  </div>
+  <div class="hint">打开本文件即可预览。文章页里的公式侧栏使用同一套曲线。</div>
+  <script>
+    function menmenLinkCurve (bubbleRect, target) {
+      var midY = bubbleRect.top + bubbleRect.height / 2
+      var x0 = bubbleRect.left + bubbleRect.width * 0.15
+      var y0 = midY
+      var x1 = bubbleRect.right - 20
+      if (x1 < x0) x1 = x0
+      var y1 = midY - (target.y - midY) * 0.08
+      var x2 = bubbleRect.right + (target.x - bubbleRect.right) * 0.45
+      var y2 = target.y
+      return 'M ' + x0 + ' ' + y0 + ' C ' + x1 + ' ' + y1 + ', ' + x2 + ' ' + y2 + ', ' + target.x + ' ' + target.y
+    }
+
+    function drawMenmenLinkBundle (svg, bubbleRect, targets) {
+      var NS = 'http://www.w3.org/2000/svg'
+      var stale = svg.querySelectorAll('path.menmen-link-bundle')
+      Array.prototype.forEach.call(stale, function (node) { node.parentNode.removeChild(node) })
+      if (!bubbleRect || !targets || !targets.length) return
+      var defs = svg.querySelector('defs')
+      if (!defs) {
+        defs = document.createElementNS(NS, 'defs')
+        svg.insertBefore(defs, svg.firstChild)
+      }
+      var grad = svg.querySelector('#menmen-link-grad')
+      if (!grad) {
+        grad = document.createElementNS(NS, 'linearGradient')
+        grad.id = 'menmen-link-grad'
+        grad.setAttribute('gradientUnits', 'userSpaceOnUse')
+        ;[[0, 0], [0.35, 0.75], [0.85, 0.4], [1, 0.08]].forEach(function (stopSpec) {
+          var stop = document.createElementNS(NS, 'stop')
+          stop.setAttribute('offset', (stopSpec[0] * 100) + '%')
+          stop.setAttribute('stop-color', '#7A9CC6')
+          stop.setAttribute('stop-opacity', String(stopSpec[1]))
+          grad.appendChild(stop)
+        })
+        defs.appendChild(grad)
+      }
+      var maxX = bubbleRect.left
+      for (var i = 0; i < targets.length; i++) {
+        if (targets[i].x > maxX) maxX = targets[i].x
+      }
+      grad.setAttribute('x1', String(bubbleRect.left))
+      grad.setAttribute('y1', '0')
+      grad.setAttribute('x2', String(maxX))
+      grad.setAttribute('y2', '0')
+      for (var j = 0; j < targets.length; j++) {
+        var path = document.createElementNS(NS, 'path')
+        path.setAttribute('class', 'menmen-link-bundle')
+        if (targets[j].id) path.setAttribute('data-target', targets[j].id)
+        path.setAttribute('d', menmenLinkCurve(bubbleRect, targets[j]))
+        path.setAttribute('fill', 'none')
+        path.setAttribute('stroke', 'url(#menmen-link-grad)')
+        path.setAttribute('stroke-width', '1.2')
+        path.setAttribute('stroke-dasharray', '3 3')
+        path.setAttribute('stroke-linecap', 'round')
+        svg.appendChild(path)
+      }
+    }
+
+    var svg = document.getElementById('links')
+    var bubble = document.getElementById('bubble')
+    var panel = document.getElementById('panel')
+    var list = document.getElementById('list')
+    var raf = 0
+
+    function targetsOf () {
+      if (panel.classList.contains('collapsed')) return []
+      var edge = panel.getBoundingClientRect().left
+      var view = list.getBoundingClientRect()
+      var nodes = list.querySelectorAll('.item, .group > button')
+      var targets = []
+      Array.prototype.forEach.call(nodes, function (node) {
+        var rect = node.getBoundingClientRect()
+        if (rect.height < 2) return
+        if (rect.bottom < view.top || rect.top > view.bottom) return
+        targets.push({ id: node.id || node.textContent, x: edge, y: rect.top + rect.height / 2 })
+      })
+      return targets
+    }
+
+    function redraw () {
+      var rect = bubble.getBoundingClientRect()
+      drawMenmenLinkBundle(svg, {
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height
+      }, targetsOf())
+    }
+
+    function schedule () {
+      if (raf) return
+      raf = requestAnimationFrame(function () {
+        raf = 0
+        redraw()
+      })
+    }
+
+    window.addEventListener('resize', schedule)
+    list.addEventListener('scroll', schedule, { passive: true })
+    if (typeof ResizeObserver !== 'undefined') {
+      var resizeObserver = new ResizeObserver(schedule)
+      resizeObserver.observe(bubble)
+      resizeObserver.observe(panel)
+      resizeObserver.observe(list)
+    }
+    if (typeof MutationObserver !== 'undefined') {
+      var mutationObserver = new MutationObserver(schedule)
+      mutationObserver.observe(panel, { subtree: true, attributes: true, attributeFilter: ['class', 'style'] })
+    }
+
+    Array.prototype.forEach.call(document.querySelectorAll('.group > button'), function (button) {
+      button.addEventListener('click', function () {
+        var group = button.parentNode
+        var pane = group.querySelector('.pane')
+        var open = pane.style.display !== 'none'
+        pane.style.display = open ? 'none' : ''
+        button.textContent = (open ? '▶ ' : '▼ ') + button.textContent.replace(/^[▼▶]\s*/, '')
+      })
+    })
+
+    document.getElementById('fold').addEventListener('click', function () {
+      panel.classList.toggle('collapsed')
+      this.textContent = panel.classList.contains('collapsed') ? '展开' : '收起'
+    })
+
+    document.getElementById('split').addEventListener('pointerdown', function (event) {
+      event.preventDefault()
+      function move (e) {
+        var width = Math.max(260, Math.min(window.innerWidth * 0.5, window.innerWidth - e.clientX))
+        panel.style.width = width + 'px'
+      }
+      function up () {
+        window.removeEventListener('pointermove', move)
+        window.removeEventListener('pointerup', up)
+      }
+      window.addEventListener('pointermove', move)
+      window.addEventListener('pointerup', up)
+    })
+
+    bubble.addEventListener('pointerdown', function (event) {
+      if (event.button !== 0) return
+      var rect = bubble.getBoundingClientRect()
+      var dx = event.clientX - rect.left
+      var dy = event.clientY - rect.top
+      function move (e) {
+        bubble.style.left = Math.max(12, e.clientX - dx) + 'px'
+        bubble.style.top = Math.max(12, e.clientY - dy) + 'px'
+        schedule()
+      }
+      function up () {
+        window.removeEventListener('pointermove', move)
+        window.removeEventListener('pointerup', up)
+      }
+      window.addEventListener('pointermove', move)
+      window.addEventListener('pointerup', up)
+    })
+
+    schedule()
+  </script>
+</body>
+</html>

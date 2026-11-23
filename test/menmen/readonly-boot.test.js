@@ -40,7 +40,7 @@ describe('menmen-readonly-boot', function () {
     assert.ok(src.includes('queryRequestsMenmenReadonly'))
     assert.ok(src.includes('queryAllowsMenmenEdit'))
     assert.ok(src.includes('appendRequestQuery'))
-    assert.ok(src.includes('menmenCanEdit: queryAllowsMenmenEdit(req.query)'))
+    assert.ok(src.includes('menmenPerm.checkCanEdit'))
   })
 
   it('hedgedoc.ejs inline boot: canEdit=1/0 only; missing param keeps SSR', function () {

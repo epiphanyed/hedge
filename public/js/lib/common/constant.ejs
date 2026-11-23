@@ -5,7 +5,7 @@ window.version = '<%- version %>'
 
 window.allowedUploadMimeTypes = <%- JSON.stringify(allowedUploadMimeTypes) %>
 
-window.linkifyHeaderStyle = '<%- linkifyHeaderStyle %>'
+window.linkifyHeaderStyle = '<%- linkifyHeaderStyle || "keep-case" %>'
 
 window.DROPBOX_APP_KEY = '<%- DROPBOX_APP_KEY %>'
 

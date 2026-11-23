@@ -304,7 +304,7 @@ ot.Client = (function (global) {
 
   return Client;
 
-}(this));
+}(typeof window !== 'undefined' ? window : this));
 
 if (typeof module === 'object') {
   module.exports = ot.Client;

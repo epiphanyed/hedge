@@ -525,25 +525,25 @@ export function finishView (view) {
       console.warn(err)
     }
   })
-  // graphviz
+  // graphviz — 同步 require；勿用 require.ensure([])（webpack 空 deps chunk → modules[id] undefined → .call 崩）
+  // 亦勿用 import()：本仓 babel 6 无 dynamic-import 插件，会把 import() 当顶层 import 语法报错
   const graphvizs = view.find('div.graphviz.raw').removeClass('raw')
   graphvizs.each(function (key, value) {
     let $value
     try {
       $value = $(value)
       const $ele = $(value).parent().parent()
-      require.ensure([], function (require) {
-        const Viz = require('viz.js')
-        const graphviz = Viz($value.text())
-        if (!graphviz) throw Error('viz.js output empty graph')
-        $value.html(graphviz)
-
-        $ele.addClass('graphviz')
-        $value.children().unwrap().unwrap()
-      })
+      const Viz = require('viz.js')
+      const graphviz = Viz($value.text())
+      if (!graphviz) throw Error('viz.js output empty graph')
+      $value.html(graphviz)
+      $ele.addClass('graphviz')
+      $value.children().unwrap().unwrap()
     } catch (err) {
-      $value.unwrap()
-      $value.parent().append(`<div class="alert alert-warning">${escapeHTML(err)}</div>`)
+      if ($value) {
+        try { $value.unwrap() } catch (e) { /* already unwrapped */ }
+        $value.parent().append(`<div class="alert alert-warning">${escapeHTML(err)}</div>`)
+      }
       console.warn(err)
     }
   })
@@ -581,25 +581,27 @@ export function finishView (view) {
       reportMermaidError($value, err)
     })
   })
-  // abc.js
+  // abc.js — 同 graphviz：同步 require，避免 require.ensure([]) / babel6 下 import()
   const abcs = view.find('div.abc.raw').removeClass('raw')
   abcs.each((key, value) => {
     let $value
     try {
       $value = $(value)
       const $ele = $(value).parent().parent()
-      require.ensure([], function (require) {
-        const abcjs = require('abcjs')
-        abcjs.renderAbc(value, $value.text())
-        $ele.addClass('abc')
-        $value.children().unwrap().unwrap()
-        const svg = $ele.find('> svg')
+      const abcjs = require('abcjs')
+      abcjs.renderAbc(value, $value.text())
+      $ele.addClass('abc')
+      $value.children().unwrap().unwrap()
+      const svg = $ele.find('> svg')
+      if (svg[0]) {
         svg[0].setAttribute('viewBox', `0 0 ${svg.attr('width')} ${svg.attr('height')}`)
         svg[0].setAttribute('preserveAspectRatio', 'xMidYMid meet')
-      })
+      }
     } catch (err) {
-      $value.unwrap()
-      $value.parent().append(`<div class="alert alert-warning">${escapeHTML(err)}</div>`)
+      if ($value) {
+        try { $value.unwrap() } catch (e) { /* already unwrapped */ }
+        $value.parent().append(`<div class="alert alert-warning">${escapeHTML(err)}</div>`)
+      }
       console.warn(err)
     }
   })
@@ -705,19 +707,15 @@ export function finishView (view) {
             value: Prism.highlight(code, Prism.languages.makefile)
           }
         } else {
-          require.ensure([], function (require) {
-            const hljs = require('highlight.js')
-            code = S(code).unescapeHTML().s
-            const languages = hljs.listLanguages()
-            if (!languages.includes(reallang)) {
-              result = hljs.highlight(code)
-            } else {
-              result = hljs.highlight(code, { language: reallang })
-            }
-            if (codeDiv.length > 0) codeDiv.html(result.value)
-            else langDiv.html(result.value)
-          })
-          return
+          // highlight.js：同步 require，避免 require.ensure([]) 在运行时 modules[id].call 抛 TypeError
+          const hljs = require('highlight.js')
+          code = S(code).unescapeHTML().s
+          const languages = hljs.listLanguages()
+          if (!languages.includes(reallang)) {
+            result = { value: code }
+          } else {
+            result = hljs.highlight(code, { language: reallang })
+          }
         }
         if (codeDiv.length > 0) codeDiv.html(result.value)
         else langDiv.html(result.value)
@@ -1095,7 +1093,8 @@ const createHeaderId = (headerContent, headerIds = null) => {
       headerIds.add(id)
     }
   } else {
-    throw new Error('Unknown linkifyHeaderStyle value "' + window.linkifyHeaderStyle + '"')
+    // /config 503 或未注入时不要打断预览（公式悬停、徽标都挂在这次渲染之后）
+    id = slug
   }
   return id
 }

@@ -72,7 +72,7 @@ ot.WrappedOperation = (function (global) {
 
   return WrappedOperation;
 
-}(this));
+}(typeof window !== 'undefined' ? window : this));
 
 // Export for CommonJS
 if (typeof module === 'object') {

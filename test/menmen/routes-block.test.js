@@ -70,13 +70,14 @@ describe('menmen-routes block', function () {
   it('TC-P3-R01 GET /new redirects to home', async function () {
     const res = await requestApp(buildApp(baseConfig), 'GET', '/new')
     assert.strictEqual(res.status, 302)
-    assert.strictEqual(res.location, 'http://menmen.test/')
+    // 跟当前请求 Host，避免 HOME_URL 把反代中的笔记踢到另一台 nginx 的 /plato/
+    assert.strictEqual(res.location, 'http://127.0.0.1/')
   })
 
   it('TC-P3-R02 POST /new/foo redirects to home', async function () {
     const res = await requestApp(buildApp(baseConfig), 'POST', '/new/foo')
     assert.strictEqual(res.status, 302)
-    assert.strictEqual(res.location, 'http://menmen.test/')
+    assert.strictEqual(res.location, 'http://127.0.0.1/')
   })
 
   it('TC-P3-R03 GET /p/note is not blocked by menmen-routes', async function () {

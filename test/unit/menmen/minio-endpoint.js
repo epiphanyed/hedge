@@ -4,7 +4,7 @@ const assert = require('assert')
 const { normalizeMenmenMinioEndpoint, INTERNAL_HOST, INTERNAL_PORT } = require('../../../lib/config/menmenMinioEndpoint')
 
 describe('normalizeMenmenMinioEndpoint', () => {
-  it('rewrites gateway CMD_DOMAIN + :9000 to docker minio', () => {
+  it('rewrites when MinIO endPoint equals CMD_DOMAIN (mistaken :9000 on web host)', () => {
     const cfg = {
       domain: '192.168.1.15',
       minio: {
@@ -45,6 +45,20 @@ describe('normalizeMenmenMinioEndpoint', () => {
     }
     normalizeMenmenMinioEndpoint(cfg)
     assert.equal(cfg.minio.endPoint, 'minio.internal.corp')
+    assert.equal(cfg.minio.port, 9000)
+  })
+
+  it('leaves dedicated LAN MinIO IP unchanged when different from CMD_DOMAIN', () => {
+    const cfg = {
+      domain: '192.168.0.107',
+      minio: {
+        endPoint: '192.168.0.108',
+        port: 9000,
+        secure: false
+      }
+    }
+    normalizeMenmenMinioEndpoint(cfg)
+    assert.equal(cfg.minio.endPoint, '192.168.0.108')
     assert.equal(cfg.minio.port, 9000)
   })
 })

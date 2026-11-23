@@ -123,6 +123,13 @@ app.use(
   })
 )
 
+// Chrome 默认 Permissions-Policy 禁用 unload；jQuery/HD 会绑 window unload。
+// 与 nginx 笔记 location 的 unload=* 对齐，避免直连 :3000 时控制台 Violation。
+app.use(function menmenAllowUnloadPolicy (req, res, next) {
+  res.setHeader('Permissions-Policy', 'unload=*')
+  next()
+})
+
 // Generate a random nonce per request, for CSP with inline scripts
 app.use(csp.addNonceToLocals)
 
@@ -264,6 +271,7 @@ app.use(require('./lib/web/auth'))
 app.use(require('./lib/web/historyRouter'))
 app.use(require('./lib/web/userRouter'))
 app.use(require('./lib/web/imageRouter'))
+app.use(require('./lib/web/ossRouter'))
 app.use(require('./lib/web/manimRouter'))
 app.use(require('./lib/web/vlmRouter'))
 app.use(require('./lib/web/geoRouter'))

@@ -21,7 +21,9 @@ module.exports = [
           exclude: [
             'MathJax/extensions/a11y/mathmaps',
             'reveal.js/plugin/markdown/marked.js',
-            /mermaid\.min\.js$/
+            /mermaid\.min\.js$/,
+            // esbuild 会把严格模式下的 IIFE }(this) 收成 }(void 0)，弄坏 ot.Selection
+            /vendor[\\/]ot[\\/]ot\.min\.js$/
           ]
         })
       ],

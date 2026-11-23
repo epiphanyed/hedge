@@ -43,15 +43,19 @@
     }
   }
 
-  Toc.prototype._createTocContent = function recursiveToc(level = 0, titleElements = [], titleNames = [], ulClass = undefined, index = 0) {
-    // Inititalize our elements from the toc object
-    // which is only available on level 0
+  Toc.prototype._createTocContent = function recursiveToc (level, titleElements, titleNames, ulClass, index) {
+    if (level === undefined) level = 0
+    if (titleElements === undefined) titleElements = []
+    if (titleNames === undefined) titleNames = []
+    if (index === undefined) index = 0
+    // webpack/babel 会把本方法编成严格模式命名函数；递归裸调 recursiveToc() 会丢掉 this，
+    // 下一层读 this.process 即 TypeError。统一用 self + .call(self, …)。
+    var self = this
     if (level === 0) {
-      titleElements = this.elTitleElements
-      titleNames = this._elTitlesNames
-      ulClass = this.ulClass
+      titleElements = self.elTitleElements
+      titleNames = self._elTitlesNames
+      ulClass = self.ulClass
     }
-    // No need to do anything for an empty ToC
     if (!titleElements.length) return
 
     var content = '<ul'
@@ -63,14 +67,12 @@
     var recurse = false
     var openTag = false
 
-    for (var element; element = titleElements.shift();) {
+    for (var element; (element = titleElements.shift());) {
       var elementTag = element.tagName.toLowerCase()
 
-      // We only care about tags on our level to add them as list item
       if (elementTag == iterTag) {
-        // Let's do some cleaning
         var elementTitle = element.textContent.replace(/"/g, '&quot;')
-        var elementText = (typeof this.process === 'function' ? this.process(element) : element.innerHTML).replace(/<(?:.|\n)*?>/gm, '')
+        var elementText = (typeof self.process === 'function' ? self.process(element) : element.innerHTML).replace(/<(?:.|\n)*?>/gm, '')
         var id = element.getAttribute('id')
         if (!id) {
           element.setAttribute('id', 'tip' + ++index)
@@ -82,24 +84,18 @@
           content += '</li>\n'
           openTag = false
         }
-        content += '<li><a href="' + id + '" title="'+ elementTitle +'">' + elementText + '</a>'
-        // Reset recursion. We need it for the next subsections
+        content += '<li><a href="' + id + '" title="' + elementTitle + '">' + elementText + '</a>'
         recurse = false
         openTag = true
-      // Check if the current element has a lower level than ours, if so, we have to go down the rabbithole!
       } else if (!recurse && titleNames.indexOf(elementTag.toLowerCase()) > level) {
         recurse = true
         if (!openTag) {
           content += '<li class="invisable-node">'
           openTag = true
         }
-        // This element is for the lower lever, we have to re-add it before we send the list down there.
         titleElements.unshift(element)
-        // Let's call ourself and get to the next level
-        content += recursiveToc(level + 1, titleElements, titleNames, ulClass, index)
+        content += recursiveToc.call(self, level + 1, titleElements, titleNames, ulClass, index)
       } else {
-        // When we end up here, met a higher level element
-        // This is not our business so back into the list with the element and let's end this loop
         titleElements.unshift(element)
         break
       }
@@ -110,22 +106,23 @@
     }
     content += '</ul>\n'
 
-    // Set ToC content of the level 0 everything else pass things to the upper level!
     if (level === 0) {
-      this.tocContent = content
+      self.tocContent = content
     } else {
       return content
     }
   }
 
   Toc.prototype._showToc = function () {
+    if (!this.tocContent) return
     this.toc = document.createElement('div')
     this.toc.innerHTML = this.tocContent
     this.toc.setAttribute('class', this.tocClass)
     if (!this.options.targetId) {
       this.el.appendChild(this.toc)
     } else {
-      document.getElementById(this.options.targetId).appendChild(this.toc)
+      var target = document.getElementById(this.options.targetId)
+      if (target) target.appendChild(this.toc)
     }
     var self = this
     if (this.tocTop > -1) {
