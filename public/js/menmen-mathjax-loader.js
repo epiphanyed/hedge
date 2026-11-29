@@ -834,7 +834,7 @@
       '.menmen-ast-edge{fill:none;stroke:#94a3b8;stroke-width:1.5;opacity:.85;}',
       '.menmen-ast-edge-then{stroke:#16a34a;}',
       '.menmen-ast-edge-else{stroke:#94a3b8;}',
-      '.menmen-ast-edgelabel{font-size:9px;font-weight:650;}',
+      '.menmen-ast-edgelabel{font-size:9px;font-weight:650;pointer-events:none;}',
       '.menmen-ast-edgelabel.then{fill:#15803d;}',
       '.menmen-ast-edgelabel.else{fill:#64748b;}',
       '.menmen-ast-loopback{fill:none;stroke:#9333ea;stroke-width:1.6;stroke-dasharray:4 3;animation:menmen-dash .7s linear infinite;}',
@@ -1705,9 +1705,10 @@
         note('branch', condLabel)
         var csteps = []
         kids.forEach(function (kid) { csteps = csteps.concat(kid.steps) })
-        csteps.push('cond = (' + condLabel + ')')
+        var condName = temp('cond')
+        csteps.push(condName + ' = (' + condLabel + ')')
         return {
-          expr: 'cond ? (' + infixAst(node.thenBranch || node.children[1]) + ') : (' + infixAst(node.elseBranch || node.children[2]) + ')',
+          expr: condName + ' ? (' + infixAst(node.thenBranch || node.children[1]) + ') : (' + infixAst(node.elseBranch || node.children[2]) + ')',
           steps: csteps
         }
       }
@@ -1908,8 +1909,8 @@
       return '0,-26 ' + hw + ',0 0,26 ' + (-hw) + ',0'
     }
     function edgePath (from, to, role) {
-      var y1 = from.y + (from.kind === 'conditional' ? 26 : 16)
-      var y2 = to.y - 16
+      var y1 = from.y + (from.kind === 'conditional' ? 26 : from.kind === 'loop' ? 22 : 16)
+      var y2 = to.y - (to && to.kind === 'conditional' ? 26 : to && to.kind === 'loop' ? 22 : 16)
       var mid = (y1 + y2) / 2
       var bend = role === 'then' ? -16 : role === 'else' ? 16 : 0
       return 'M ' + from.x + ' ' + y1 + ' C ' + (from.x + bend) + ' ' + mid + ', ' + to.x + ' ' + mid + ', ' + to.x + ' ' + y2
@@ -2011,8 +2012,17 @@
             svg.dataset.dirty = '1'
           }
           if (!moved) return
-          node.x = ox + (point.x - origin.x)
-          node.y = oy + (point.y - origin.y)
+          var minX = 16
+          var minY = 16
+          if (node.kind === 'conditional') {
+            minX = Math.max(46, Math.min(100, (String(node.label || '').length * 4.6) + 18))
+            minY = 26
+          } else if (node.kind === 'loop') {
+            minX = 22
+            minY = 22
+          }
+          node.x = Math.max(minX, ox + (point.x - origin.x))
+          node.y = Math.max(minY, oy + (point.y - origin.y))
           sync()
           if (root._width !== boxW) {
             origin = svgPoint(e)
@@ -2042,8 +2052,11 @@
       ;(node.children || []).forEach(function (child, index) {
         var role = ''
         if (node.kind === 'conditional') {
-          if (child === node.thenBranch || index === 1) role = 'then'
-          else if (child === node.elseBranch || index === 2) role = 'else'
+          if (child === node.elseBranch) role = 'else'
+          else if (child === node.thenBranch) role = 'then'
+          else if (child === node.conditionNode || index === 0) role = 'cond'
+          else if (index === 2) role = 'else'
+          else if (index === 1) role = 'then'
           else role = 'cond'
         }
         var path = svgEl('path')
@@ -2644,13 +2657,20 @@
       if (at < 0) return
       var replacement = null
       if (selected.kind === 'conditional') replacement = selected.thenBranch || (selected.children || [])[1] || null
-      if (replacement) parent.children.splice(at, 1, replacement)
-      else parent.children.splice(at, 1)
       if (parent.kind === 'conditional') {
-        if (parent.conditionNode === selected) parent.conditionNode = replacement
-        if (parent.thenBranch === selected) parent.thenBranch = replacement
-        if (parent.elseBranch === selected) parent.elseBranch = replacement
-      }
+        if (!replacement) {
+          replacement = makeLeaf('?', parent)
+          replacement.x = selected.x
+          replacement.y = selected.y
+          replacement.homeX = replacement.x
+          replacement.homeY = replacement.y
+        }
+        parent.children[at] = replacement
+        if (at === 0) parent.conditionNode = replacement
+        else if (at === 1) parent.thenBranch = replacement
+        else if (at === 2) parent.elseBranch = replacement
+      } else if (replacement) parent.children.splice(at, 1, replacement)
+      else parent.children.splice(at, 1)
       if (parent.kind === 'op' && parent.children.length === 0) {
         parent.kind = 'leaf'
         parent.op = ''
