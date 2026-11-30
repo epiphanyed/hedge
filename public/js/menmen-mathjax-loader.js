@@ -781,11 +781,11 @@
       '.menmen-formula-dock-title{font-weight:650;font-size:15px;flex:1;}',
       '.menmen-formula-dock-x{flex:none;border:1px solid #cbd5e1;background:#fff;color:#0f172a;border-radius:8px;padding:0.2rem 0.7rem;font-size:13px;line-height:1.4;cursor:pointer;}',
       '.night .menmen-formula-dock-x,body.night .menmen-formula-dock-x{background:#2a2a2a;color:#ededed;border-color:#475569;}',
-      '.menmen-formula-dock-body{overflow-y:auto!important;padding:0.7rem 0.9rem 1rem;flex:1 1 auto!important;min-height:0!important;}',
+      '.menmen-formula-dock-body{overflow-y:auto!important;padding:0.4rem 0.65rem 0.55rem;flex:1 1 auto!important;min-height:0!important;}',
       '.menmen-formula-dock-cover{display:inline-block;margin:0.2rem 0 0.6rem;padding:0.15rem 0.5rem;border-radius:999px;background:#f1f5f9;font-size:12px;}',
       '.night .menmen-formula-dock-cover,body.night .menmen-formula-dock-cover{background:#2a2a2a;}',
-      '.menmen-formula-dock-math{text-align:center;padding:0.4rem 0 0.8rem;}',
-      '.menmen-formula-dock-sec{border-top:1px solid #e2e8f0;padding-top:0.45rem;margin-top:0.45rem;}',
+      '.menmen-formula-dock-math{text-align:center;padding:0.2rem 0 0.35rem;}',
+      '.menmen-formula-dock-sec{border-top:1px solid #e2e8f0;padding-top:0.28rem;margin-top:0.28rem;}',
       '.night .menmen-formula-dock-sec,body.night .menmen-formula-dock-sec{border-color:#3a3a3a;}',
       '.menmen-formula-dock-sec > button{width:100%;text-align:left;border:0;background:transparent;color:inherit;font-weight:650;cursor:pointer;padding:0.25rem 0;}',
       '.menmen-formula-dock-row{display:flex;gap:0.5rem;margin:0.3rem 0;align-items:center;}',
@@ -795,7 +795,11 @@
       '.menmen-formula-dock table{width:100%;border-collapse:collapse;font-size:12px;margin-top:0.35rem;}',
       '.menmen-formula-dock th,.menmen-formula-dock td{border-bottom:1px solid #e2e8f0;padding:0.3rem 0.25rem;text-align:left;vertical-align:top;}',
       '.night .menmen-formula-dock th,.night .menmen-formula-dock td,body.night .menmen-formula-dock th,body.night .menmen-formula-dock td{border-color:#3a3a3a;}',
-      '.menmen-formula-dock-real{border:1px solid #e2e8f0;border-radius:8px;padding:0.5rem 0.6rem;margin-top:0.4rem;}',
+      '.menmen-formula-dock-real{border:1px solid #e2e8f0;border-radius:8px;padding:0.4rem 0.55rem;margin-top:0.35rem;}',
+      '.menmen-formula-dock-real-status{font-weight:650;}',
+      '.menmen-formula-dock-real.is-verified .menmen-formula-dock-real-status{color:#047857;}',
+      '.menmen-formula-dock-real.is-counter .menmen-formula-dock-real-status{color:#b45309;}',
+      '.menmen-formula-dock-real.is-open .menmen-formula-dock-real-status{color:#0369a1;}',
       '.menmen-formula-dock-primary,.menmen-formula-dock-ghost{border-radius:8px;padding:0.35rem 0.7rem;cursor:pointer;flex:none;white-space:nowrap;}',
       '.menmen-formula-dock-row>button,.menmen-formula-dock-row button,.menmen-formula-dock-copy{flex:none!important;width:auto;min-width:max-content;white-space:nowrap!important;}',
       '.menmen-formula-dock-primary{border:0;background:#0f172a;color:#fff;}',
@@ -962,10 +966,6 @@
     return ''
   }
 
-  function suggestParam (symbol) {
-    return symbolKey(symbol)
-  }
-
   function parseLatexSymbols (latex) {
     var src = String(latex || '')
       .replace(/^\$\$?|^\\\[|^\\\(/, '')
@@ -1075,7 +1075,10 @@
       if (!item || typeof item !== 'object' || !item.op) return
       var key = String(item.op)
       var treeOp = alias[key] || key
-      if (item.builtin === 1 || item.builtin === true || item.builtin === '1') operatorImpl['builtin:' + treeOp] = '1'
+      var elementary = item.category === 'ELEMENTARY' || ELEMENTARY_OPS[treeOp]
+      if (!elementary && (item.builtin === 1 || item.builtin === true || item.builtin === '1' || item.status === 'BUILTIN')) {
+        operatorImpl['builtin:' + treeOp] = '1'
+      }
       if (item.status) operatorImpl['status:' + treeOp] = String(item.status)
       if (item.specArticleId != null && item.specArticleId !== '') operatorImpl['spec:' + treeOp] = String(item.specArticleId)
       if (typeof item.impl === 'string' && item.impl.trim()) operatorImpl[treeOp] = item.impl.trim()
@@ -1085,14 +1088,13 @@
     return operatorImpl[op] || ''
   }
   function opNeedsImpl (op) {
-    if (!op || isBuiltinOp(op) || isStructuralOp(op)) return false
+    if (!op || isStructuralOp(op)) return false
+    if (isBuiltinOp(op)) return false
     var status = operatorImpl['status:' + op]
     if (status === 'IMPLEMENTED') return false
     if (ELEMENTARY_OPS[op]) return !implText(op)
-    if (status === 'BUILTIN') return false
-    if (status === 'UNIMPLEMENTED') return true
-    if (ADVANCED_OPS[op]) return true
-    if (operatorImpl['builtin:' + op]) return false
+    if (status === 'BUILTIN' || operatorImpl['builtin:' + op]) return false
+    if (status === 'UNIMPLEMENTED' || ADVANCED_OPS[op]) return true
     return !implText(op)
   }
 
@@ -2345,7 +2347,10 @@
       next.ops.forEach(function (op) {
         var card = dockEl('div', 'menmen-ast-opcard' + (op.missing ? ' is-missing' : ''))
         var label = (op.missing ? '⚠ ' : '✔ ') + op.glyph + ' ' + op.title
-        label += op.missing ? ' (未实现算法)' : (isBuiltinOp(op.op) ? ' (内置)' : ' (已实现)')
+        var kindLabel = op.missing
+          ? ' (未实现算法)'
+          : (ELEMENTARY_OPS[op.op] ? ' (初等内置)' : (isBuiltinOp(op.op) ? ' (内置)' : ' (已实现)'))
+        label += kindLabel
         label += ' · ' + op.count + ' 次'
         if (op.samples.length) label += ' [' + op.samples.join(', ') + ']'
         card.appendChild(dockEl('span', '', label))
@@ -2792,11 +2797,6 @@
     return input
   }
 
-  function paintIoSelect (select) {
-    select.classList.toggle('menmen-io-in', select.value === 'IN')
-    select.classList.toggle('menmen-io-out', select.value === 'OUT')
-  }
-
   function showDockToast (text) {
     var tip = document.getElementById('menmen-formula-dock-toast')
     if (!tip) {
@@ -2817,27 +2817,65 @@
     return null
   }
 
-  function collectDockForm () {
-    var symbols = []
-    if (!formulaDock) return symbols
-    var rows = formulaDock.querySelectorAll('tr.menmen-formula-dock-symbol')
-    Array.prototype.forEach.call(rows, function (tr) {
-      var directionEl = tr.querySelector('[data-field="direction"]')
-      var mathEl = tr.querySelector('[data-field="mathSymbol"]')
-      var paramEl = tr.querySelector('[data-field="paramName"]')
-      var meaningEl = tr.querySelector('[data-field="meaning"]')
-      var mathSymbol = mathEl ? mathEl.value.trim() : ''
-      var paramName = paramEl ? paramEl.value.trim() : ''
-      var meaning = meaningEl ? meaningEl.value.trim() : ''
-      if (!mathSymbol && !paramName && !meaning) return
-      symbols.push({
-        direction: directionEl && directionEl.value === 'OUT' ? 'OUT' : 'IN',
-        mathSymbol: mathSymbol,
-        paramName: paramName,
-        meaning: meaning
-      })
-    })
-    return symbols
+  function realizationStatus (real) {
+    var raw = String(real && (real.status || real.statusText) || '').toLowerCase()
+    if (raw.indexOf('not_isomorphic') >= 0) return 'not_isomorphic'
+    if (raw.indexOf('counter') >= 0 || raw.indexOf('反例') >= 0) return 'counterexample'
+    if (raw.indexOf('inconclusive') >= 0 || raw.indexOf('不确定') >= 0) return 'inconclusive'
+    if (raw.indexOf('verified') >= 0 || raw.indexOf('已实证') >= 0) return 'verified'
+    return 'inconclusive'
+  }
+
+  function realizationLevel (real) {
+    var level = real && real.level != null ? String(real.level) : ''
+    var depth = String(real && real.verificationDepth || '')
+    if (level === '3' || level === '4') return level
+    if (/^(?:l)?3$|canonical|e-?graph|lite_algebraic/i.test(depth)) return '3'
+    if (/^(?:l)?4$|\bsmt\b/i.test(depth)) return '4'
+    return ''
+  }
+
+  function realizationReason (real) {
+    var reason = real && (real.reason || real.failureReason) || ''
+    return String(reason || '').trim()
+  }
+
+  function realizationLabel (real) {
+    var status = realizationStatus(real)
+    var reason = realizationReason(real)
+    if (status === 'counterexample') return 'counterexample' + (reason ? ' · ' + reason : '')
+    if (status === 'inconclusive' || status === 'not_isomorphic') return status + (reason ? ' · ' + reason : '')
+    var level = realizationLevel(real)
+    if (level === '3') return 'verified · L3 E-Graph 等价合流'
+    if (level === '4') return 'verified · L4 SMT'
+    return 'verified'
+  }
+
+  function realizationPath (real) {
+    if (real && real.path) return String(real.path)
+    if (real && real.filePath) {
+      var line = real.startLine != null && real.startLine !== '' ? ':' + real.startLine : ''
+      return String(real.filePath) + line
+    }
+    return '—'
+  }
+
+  function realizationLocate (real) {
+    if (real && real.locateUrl) return String(real.locateUrl)
+    var file = real && (real.filePath || '')
+    if (!file) return ''
+    var q = 'file=' + encodeURIComponent(file)
+    if (real.startLine != null && real.startLine !== '') q += '&startLine=' + encodeURIComponent(real.startLine)
+    if (real.endLine != null && real.endLine !== '') q += '&endLine=' + encodeURIComponent(real.endLine)
+    return 'mcode://locate?' + q
+  }
+
+  function witnessBrief (witness) {
+    if (!witness || typeof witness !== 'object') return ''
+    var keys = Object.keys(witness)
+    if (!keys.length) return ''
+    var shown = keys.slice(0, 3).map(function (key) { return key + '=' + witness[key] })
+    return '{ ' + shown.join(', ') + (keys.length > 3 ? ', ...' : '') + ' }'
   }
 
   function fillFormulaDock (data) {
@@ -2856,13 +2894,8 @@
     var keptAst = astEl && astEl.dataset.dirty === '1' ? { layout: astEl._layout, tree: astEl._astTree } : null
     var kept = {
       algo: readDirty('dock-algo-label'),
-      fn: readDirty('dock-fn-label'),
-      path: readDirty('dock-code-path'),
-      line: readDirty('dock-code-line'),
-      commit: readDirty('dock-code-commit')
+      fn: readDirty('dock-fn-label')
     }
-    var symbolTable = formulaDock.querySelector('#dock-symbol-table')
-    var keptSymbols = symbolTable && symbolTable.dataset.dirty === '1' ? collectDockForm() : null
     body.textContent = ''
     var covered = Number(data.covered || 0)
     var total = Number(data.total || 0)
@@ -2986,181 +3019,39 @@
       pane.appendChild(addSolver)
     })
 
-    section('2. 输入 / 输出参数字典 (Input/Output Parameters Dictionary)', function (pane) {
-      var table = document.createElement('table')
-      table.id = 'dock-symbol-table'
-      var head = document.createElement('tr')
-      ;['方向', '数学符号', '形参命名', '物理量纲 / 语义说明', ''].forEach(function (label) {
-        head.appendChild(dockEl('th', '', label))
-      })
-      table.appendChild(head)
-      var incoming = Array.isArray(data.symbols) ? data.symbols.filter(function (sym) {
-        return sym && sym.mathSymbol && sym.mathSymbol !== '—'
-      }) : []
-      var parsed = parseLatexSymbols(data.latexRaw || data.latexNorm || '')
-      var seed = keptSymbols || incoming.slice()
-      if (!keptSymbols) {
-        var have = {}
-        seed.forEach(function (sym) { have[symbolKey(sym.mathSymbol)] = 1 })
-        parsed.forEach(function (sym) {
-          var key = symbolKey(sym.mathSymbol)
-          if (!key || have[key]) return
-          have[key] = 1
-          seed.push(sym)
-        })
-      }
-      if (keptSymbols) table.dataset.dirty = '1'
-
-      function rowEmpty (tr) {
-        var fields = tr.querySelectorAll('[data-field="mathSymbol"], [data-field="paramName"], [data-field="meaning"]')
-        for (var i = 0; i < fields.length; i++) {
-          if (fields[i].value.trim()) return false
-        }
-        return true
-      }
-
-      function addSymbolRow (sym, after) {
-        var tr = document.createElement('tr')
-        tr.className = 'menmen-formula-dock-symbol'
-        var direction = sym && sym.direction === 'OUT' ? 'OUT' : 'IN'
-        var dirCell = document.createElement('td')
-        var select = document.createElement('select')
-        select.className = 'menmen-formula-dock-select'
-        select.setAttribute('data-field', 'direction')
-        ;['IN', 'OUT'].forEach(function (label) {
-          var opt = document.createElement('option')
-          opt.value = label
-          opt.textContent = label
-          if (label === direction) opt.selected = true
-          select.appendChild(opt)
-        })
-        paintIoSelect(select)
-        select.addEventListener('change', function () {
-          paintIoSelect(select)
-          table.dataset.dirty = '1'
-        })
-        dirCell.appendChild(select)
-        tr.appendChild(dirCell)
-        ;[
-          ['mathSymbol', sym && sym.mathSymbol && sym.mathSymbol !== '—' ? sym.mathSymbol : '', '符号如 x_t'],
-          ['paramName', sym && sym.paramName && sym.paramName !== '—' ? sym.paramName : (sym && sym.mathSymbol ? suggestParam(sym.mathSymbol) : ''), '形参如 p_in_xt'],
-          ['meaning', sym && sym.meaning && sym.meaning !== '—' ? sym.meaning : '', '量纲或说明']
-        ].forEach(function (spec) {
-          var td = document.createElement('td')
-          var input = dockInput('menmen-formula-dock-cell-input', spec[1])
-          input.setAttribute('data-field', spec[0])
-          input.placeholder = spec[2]
-          input.addEventListener('input', function () { table.dataset.dirty = '1' })
-          td.appendChild(input)
-          tr.appendChild(td)
-        })
-        var op = document.createElement('td')
-        var del = document.createElement('button')
-        del.type = 'button'
-        del.className = 'menmen-formula-dock-del'
-        del.textContent = '×'
-        del.addEventListener('click', function () {
-          table.dataset.dirty = '1'
-          var prev = tr.previousElementSibling
-          if (tr.parentNode) tr.parentNode.removeChild(tr)
-          var prevInput = prev && prev.querySelector ? prev.querySelector('[data-field="mathSymbol"]') : null
-          if (prevInput) prevInput.focus()
-        })
-        op.appendChild(del)
-        tr.appendChild(op)
-        if (after && after.parentNode) after.parentNode.insertBefore(tr, after.nextSibling)
-        else table.appendChild(tr)
-        return tr
-      }
-
-      seed.forEach(function (sym) { addSymbolRow(sym, null) })
-      table.addEventListener('keydown', function (e) {
-        var tr = e.target.closest ? e.target.closest('tr.menmen-formula-dock-symbol') : null
-        if (!tr) return
-        if (e.key === 'Enter') {
-          e.preventDefault()
-          table.dataset.dirty = '1'
-          var row = addSymbolRow(null, tr)
-          var focus = row.querySelector('[data-field="mathSymbol"]')
-          if (focus) focus.focus()
-        }
-        if (e.key === 'Backspace' && e.target.getAttribute && e.target.getAttribute('data-field') === 'mathSymbol' && rowEmpty(tr) && !e.target.value) {
-          e.preventDefault()
-          table.dataset.dirty = '1'
-          var prev = tr.previousElementSibling
-          if (tr.parentNode) tr.parentNode.removeChild(tr)
-          var prevInput = prev && prev.querySelector ? prev.querySelector('[data-field="mathSymbol"]') : null
-          if (prevInput) prevInput.focus()
-        }
-      })
-      pane.appendChild(table)
-      var add = document.createElement('button')
-      add.type = 'button'
-      add.className = 'menmen-formula-dock-add'
-      add.textContent = '+ 添加参数行'
-      add.addEventListener('click', function () {
-        table.dataset.dirty = '1'
-        var rows = table.querySelectorAll('tr.menmen-formula-dock-symbol')
-        var last = rows.length ? rows[rows.length - 1] : null
-        var row = addSymbolRow(null, last)
-        var focus = row.querySelector('[data-field="mathSymbol"]')
-        if (focus) focus.focus()
-      })
-      pane.appendChild(add)
-    })
-
-    section('3. 树状网络与代数复合流 (Composite Chain & Flow)', function (pane) {
+    section('2. 树状网络与代数复合流 (Composite Chain & Flow)', function (pane) {
       rememberOperatorImpl(data.operators)
       mountFormulaAst(pane, data.latexRaw || data.latexNorm || '', keptAst || (data.astTree ? { tree: data.astTree, layout: data.astLayout } : data.astLayout || null), data.controlFlow)
     })
 
-    section('4. 代码实证绑定列表 (Code Realizations)', function (pane) {
+    section('3. 代码实证自动匹配 (Realizations)', function (pane) {
       var reals = Array.isArray(data.realizations) ? data.realizations : []
-      if (!reals.length) pane.appendChild(dockEl('div', '', '尚未绑定代码实证'))
+      if (!reals.length) pane.appendChild(dockEl('div', '', '尚未自动匹配到代码实证'))
       reals.forEach(function (real) {
-        var card = dockEl('div', 'menmen-formula-dock-real')
-        card.appendChild(dockEl('div', '', real.statusText || '已实证'))
-        card.appendChild(dockEl('div', '', '源码路径: ' + (real.path || '—')))
-        var foot = dockEl('div', 'menmen-formula-dock-row')
-        foot.appendChild(dockEl('div', '', 'Commit 快照: ' + (real.commitText || '未提交')))
-        if (real.locateUrl) {
+        var status = realizationStatus(real)
+        var tone = status === 'verified' ? 'is-verified' : (status === 'counterexample' ? 'is-counter' : 'is-open')
+        var card = dockEl('div', 'menmen-formula-dock-real ' + tone)
+        card.appendChild(dockEl('div', 'menmen-formula-dock-real-status', realizationLabel(real)))
+        card.appendChild(dockEl('div', '', realizationPath(real)))
+        var slice = real && (real.slice || real.codeSnippet || '')
+        if (slice) card.appendChild(dockEl('div', '', '切片: ' + slice))
+        var reason = realizationReason(real)
+        if (reason && status !== 'verified') card.appendChild(dockEl('div', '', '原因: ' + reason))
+        var brief = witnessBrief(real && real.witness)
+        if (brief && status === 'counterexample') card.appendChild(dockEl('div', '', 'Witness: ' + brief))
+        var url = realizationLocate(real)
+        if (url) {
           var locate = document.createElement('button')
           locate.type = 'button'
-          locate.textContent = '定位代码'
-          locate.style.cssText = 'margin-left:auto;border:0;background:transparent;cursor:pointer;color:#0369a1;'
+          locate.textContent = '在 MCode 中定位代码'
+          locate.style.cssText = 'margin-top:0.2rem;border:0;background:transparent;cursor:pointer;color:#0369a1;padding:0;'
           locate.addEventListener('click', function () {
-            postToHost({ type: 'menmen-formula-locate', url: real.locateUrl })
+            postToHost({ type: 'menmen-formula-locate', url: url })
           })
-          foot.appendChild(locate)
+          card.appendChild(locate)
         }
-        card.appendChild(foot)
         pane.appendChild(card)
       })
-      var manual = dockEl('div', '')
-      manual.style.display = 'none'
-      manual.style.marginTop = '0.4rem'
-      ;[
-        ['dock-code-path', '源码相对路径', kept.path],
-        ['dock-code-line', '起始行号', kept.line],
-        ['dock-code-commit', '提交哈希', kept.commit]
-      ].forEach(function (spec) {
-        var input = dockInput('menmen-formula-dock-input', spec[2] || '')
-        input.id = spec[0]
-        input.placeholder = spec[1]
-        if (spec[2] != null) input.dataset.dirty = '1'
-        input.style.marginTop = '0.3rem'
-        manual.appendChild(input)
-      })
-      var toggle = document.createElement('button')
-      toggle.type = 'button'
-      toggle.className = 'menmen-formula-dock-add'
-      toggle.textContent = '+ 手动关联代码位置'
-      toggle.addEventListener('click', function () {
-        var open = manual.style.display !== 'none'
-        manual.style.display = open ? 'none' : ''
-      })
-      pane.appendChild(toggle)
-      pane.appendChild(manual)
     })
 
     var ready = formulaDock.querySelector('.menmen-formula-dock-ready')
@@ -3291,20 +3182,11 @@
           })
           return list
         })(),
-        symbols: collectDockForm(),
         flowLine: ast && ast._flowLine || '',
         operators: ast && ast._operators || [],
         astLayout: ast && ast._layout || [],
         astTree: ast && ast._astTree || null,
-        canEdit: formulaCanEdit(),
-        manualRealization: {
-          path: (dock.querySelector('#dock-code-path') || {}).value || '',
-          startLine: (dock.querySelector('#dock-code-line') || {}).value || '',
-          commit: (dock.querySelector('#dock-code-commit') || {}).value || ''
-        }
-      }
-      if (!form.manualRealization.path && !form.manualRealization.startLine && !form.manualRealization.commit) {
-        form.manualRealization = null
+        canEdit: formulaCanEdit()
       }
       console.log('[menmen-formula-save]', form)
       postToHost({ type: 'menmen-formula-save-request', payload: form })
