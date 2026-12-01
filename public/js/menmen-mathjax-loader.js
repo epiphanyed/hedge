@@ -198,6 +198,7 @@
     var parts = []
     if (hit.anchored) parts.push('✔ 已锚定')
     if (Number(hit.verifiedCount) > 0) parts.push('✔ 代码实证 ' + hit.verifiedCount)
+    else if (Number(hit.stencilGroundedCount) > 0) parts.push('⚙ 算子模板 ' + hit.stencilGroundedCount)
     else if (Number(hit.counterexampleCount) > 0) parts.push('反例 ' + hit.counterexampleCount)
     return parts.length ? parts.join(' · ') : '未入库 / 可右键锚定'
   }
@@ -216,7 +217,8 @@
           var b = formulaBadges[i]
           var verified = Number(b.verifiedCount || 0)
           var counter = Number(b.counterexampleCount || 0)
-          if (!b.anchored && verified <= 0 && counter <= 0) continue
+          var stencil = Number(b.stencilGroundedCount || 0)
+          if (!b.anchored && verified <= 0 && counter <= 0 && stencil <= 0) continue
           if (normTex(b.latexNorm) === key) group.push(b)
         }
         group.sort(function (a, b) {
@@ -234,9 +236,15 @@
         return
       }
       var verifiedHit = Number(hit.verifiedCount) > 0
-      var label = verifiedHit ? ('✔ ' + hit.verifiedCount) : ('✗ ' + hit.counterexampleCount)
-      var color = verifiedHit ? '#15803d' : '#b91c1c'
-      markFormulaTip(node, verifiedHit ? ('✔ 代码实证 ' + hit.verifiedCount) : ('反例 ' + hit.counterexampleCount), hit.equationId || '')
+      var stencilHit = !verifiedHit && Number(hit.stencilGroundedCount) > 0
+      var counterHit = !verifiedHit && !stencilHit && Number(hit.counterexampleCount) > 0
+      markFormulaTip(node, formulaTipText(hit), hit.equationId || '')
+      if (!verifiedHit && !stencilHit && !counterHit) {
+        if (prev && prev.parentNode) prev.parentNode.removeChild(prev)
+        return
+      }
+      var label = verifiedHit ? ('✔ ' + hit.verifiedCount) : (stencilHit ? ('⚙ ' + hit.stencilGroundedCount) : ('✗ ' + hit.counterexampleCount))
+      var color = verifiedHit ? '#15803d' : (stencilHit ? '#2563eb' : '#b91c1c')
       if (prev) {
         prev.textContent = label
         prev.style.color = color
@@ -795,11 +803,19 @@
       '.menmen-formula-dock table{width:100%;border-collapse:collapse;font-size:12px;margin-top:0.35rem;}',
       '.menmen-formula-dock th,.menmen-formula-dock td{border-bottom:1px solid #e2e8f0;padding:0.3rem 0.25rem;text-align:left;vertical-align:top;}',
       '.night .menmen-formula-dock th,.night .menmen-formula-dock td,body.night .menmen-formula-dock th,body.night .menmen-formula-dock td{border-color:#3a3a3a;}',
-      '.menmen-formula-dock-real{border:1px solid #e2e8f0;border-radius:8px;padding:0.4rem 0.55rem;margin-top:0.35rem;}',
+      '.menmen-formula-dock-real{box-sizing:border-box;display:flex;flex-direction:column;border:1px solid #e2e8f0;border-radius:8px;padding:0.25rem 0.5rem;margin-top:0.35rem;max-height:5.6rem;overflow:hidden;}',
+      '.menmen-formula-dock-real-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.5rem;height:1.5rem;}',
       '.menmen-formula-dock-real-status{font-weight:650;}',
       '.menmen-formula-dock-real.is-verified .menmen-formula-dock-real-status{color:#047857;}',
       '.menmen-formula-dock-real.is-counter .menmen-formula-dock-real-status{color:#b45309;}',
       '.menmen-formula-dock-real.is-open .menmen-formula-dock-real-status{color:#0369a1;}',
+      '.menmen-formula-dock-real-head{display:flex;align-items:center;justify-content:space-between;gap:0.4rem;height:1.5rem;}',
+      '.menmen-formula-dock-real-head .menmen-formula-dock-real-line{flex:1;min-width:0;}',
+      '.menmen-formula-dock-real-locate{flex:none;border:0;background:transparent;cursor:pointer;color:#0369a1;padding:0;font-size:12px;white-space:nowrap;}',
+      '.menmen-formula-dock-real.is-stencil .menmen-formula-dock-real-status{color:#2563eb;}',
+      '.night .menmen-formula-dock-real,body.night .menmen-formula-dock-real{border-color:#3a3a3a;}',
+      '.night .menmen-formula-dock-real.is-stencil .menmen-formula-dock-real-status,body.night .menmen-formula-dock-real.is-stencil .menmen-formula-dock-real-status{color:#60a5fa;}',
+      '.night .menmen-formula-dock-real-locate,body.night .menmen-formula-dock-real-locate{color:#38bdf8;}',
       '.menmen-formula-dock-primary,.menmen-formula-dock-ghost{border-radius:8px;padding:0.35rem 0.7rem;cursor:pointer;flex:none;white-space:nowrap;}',
       '.menmen-formula-dock-row>button,.menmen-formula-dock-row button,.menmen-formula-dock-copy{flex:none!important;width:auto;min-width:max-content;white-space:nowrap!important;}',
       '.menmen-formula-dock-primary{border:0;background:#0f172a;color:#fff;}',
@@ -2818,10 +2834,13 @@
   }
 
   function realizationStatus (real) {
+    var depth = String(real && (real.verificationDepth || real.reason || real.method) || '').toLowerCase()
+    if (depth.indexOf('stencil') >= 0) return 'stencil'
     var raw = String(real && (real.status || real.statusText) || '').toLowerCase()
     if (raw.indexOf('not_isomorphic') >= 0) return 'not_isomorphic'
     if (raw.indexOf('counter') >= 0 || raw.indexOf('反例') >= 0) return 'counterexample'
     if (raw.indexOf('inconclusive') >= 0 || raw.indexOf('不确定') >= 0) return 'inconclusive'
+    if (raw.indexOf('stencil') >= 0) return 'stencil'
     if (raw.indexOf('verified') >= 0 || raw.indexOf('已实证') >= 0) return 'verified'
     return 'inconclusive'
   }
@@ -2844,11 +2863,17 @@
     var status = realizationStatus(real)
     var reason = realizationReason(real)
     if (status === 'counterexample') return 'counterexample' + (reason ? ' · ' + reason : '')
+    if (status === 'stencil') return 'stencil_grounded · L1 算子模板'
     if (status === 'inconclusive' || status === 'not_isomorphic') return status + (reason ? ' · ' + reason : '')
     var level = realizationLevel(real)
     if (level === '3') return 'verified · L3 E-Graph 等价合流'
     if (level === '4') return 'verified · L4 SMT'
     return 'verified'
+  }
+
+  function clipDockText (text, max) {
+    var s = String(text || '')
+    return s.length > max ? s.slice(0, max - 3) + '...' : s
   }
 
   function realizationPath (real) {
@@ -3027,31 +3052,40 @@
     section('3. 代码实证自动匹配 (Realizations)', function (pane) {
       var reals = Array.isArray(data.realizations) ? data.realizations : []
       if (!reals.length) pane.appendChild(dockEl('div', '', '尚未自动匹配到代码实证'))
+      var shownReals = 0
       reals.forEach(function (real) {
         var status = realizationStatus(real)
-        var tone = status === 'verified' ? 'is-verified' : (status === 'counterexample' ? 'is-counter' : 'is-open')
-        var card = dockEl('div', 'menmen-formula-dock-real ' + tone)
-        card.appendChild(dockEl('div', 'menmen-formula-dock-real-status', realizationLabel(real)))
-        card.appendChild(dockEl('div', '', realizationPath(real)))
-        var slice = real && (real.slice || real.codeSnippet || '')
-        if (slice) card.appendChild(dockEl('div', '', '切片: ' + slice))
-        var reason = realizationReason(real)
-        if (reason && status !== 'verified') card.appendChild(dockEl('div', '', '原因: ' + reason))
         var brief = witnessBrief(real && real.witness)
-        if (brief && status === 'counterexample') card.appendChild(dockEl('div', '', 'Witness: ' + brief))
+        var hasPlace = !!(real && (real.filePath || real.locateUrl))
+        if (status === 'counterexample' && !brief && !hasPlace) return
+        var tone = status === 'verified' ? 'is-verified' : (status === 'stencil' ? 'is-stencil' : (status === 'counterexample' ? 'is-counter' : 'is-open'))
+        var card = dockEl('div', 'menmen-formula-dock-real ' + tone)
+        var head = dockEl('div', 'menmen-formula-dock-real-head')
+        head.appendChild(dockEl('div', 'menmen-formula-dock-real-status menmen-formula-dock-real-line', realizationLabel(real)))
         var url = realizationLocate(real)
         if (url) {
           var locate = document.createElement('button')
           locate.type = 'button'
-          locate.textContent = '在 MCode 中定位代码'
-          locate.style.cssText = 'margin-top:0.2rem;border:0;background:transparent;cursor:pointer;color:#0369a1;padding:0;'
+          locate.className = 'menmen-formula-dock-real-locate'
+          locate.textContent = '定位代码'
           locate.addEventListener('click', function () {
             postToHost({ type: 'menmen-formula-locate', url: url })
           })
-          card.appendChild(locate)
+          head.appendChild(locate)
         }
+        card.appendChild(head)
+        card.appendChild(dockEl('div', 'menmen-formula-dock-real-line', clipDockText(realizationPath(real), 36)))
+        var slice = real && (real.slice || real.codeSnippet || '')
+        var reason = realizationReason(real)
+        var third = ''
+        if (brief) third = 'Witness: ' + clipDockText(brief, 54)
+        else if (slice) third = '切片: ' + clipDockText(slice, 54)
+        else if (reason && status !== 'verified') third = '原因: ' + clipDockText(reason, 54)
+        if (third) card.appendChild(dockEl('div', 'menmen-formula-dock-real-line', third))
         pane.appendChild(card)
+        shownReals++
       })
+      if (reals.length && !shownReals) pane.appendChild(dockEl('div', '', '尚未自动匹配到代码实证'))
     })
 
     var ready = formulaDock.querySelector('.menmen-formula-dock-ready')
