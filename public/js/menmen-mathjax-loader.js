@@ -209,7 +209,8 @@
     var nodes = root.querySelectorAll('span.mathjax')
     var cursor = {}
     Array.prototype.forEach.call(nodes, function (node) {
-      var prev = node.querySelector('button.menmen-formula-badge')
+      var prev = node.querySelector('button.menmen-formula-badge:not(.menmen-formula-badge-lean)')
+      var prevLean = node.querySelector('button.menmen-formula-badge-lean')
       var key = normTex(texOf(node))
       var group = []
       if (key) {
@@ -218,7 +219,7 @@
           var verified = Number(b.verifiedCount || 0)
           var counter = Number(b.counterexampleCount || 0)
           var stencil = Number(b.stencilGroundedCount || 0)
-          if (!b.anchored && verified <= 0 && counter <= 0 && stencil <= 0) continue
+          if (!b.anchored && verified <= 0 && counter <= 0 && stencil <= 0 && b.hasSorry !== 0 && b.hasSorry !== 1) continue
           if (normTex(b.latexNorm) === key) group.push(b)
         }
         group.sort(function (a, b) {
@@ -232,6 +233,8 @@
       if (hit) cursor[key] = idx + 1
       if (!hit) {
         if (prev && prev.parentNode) prev.parentNode.removeChild(prev)
+        if (prevLean && prevLean.parentNode) prevLean.parentNode.removeChild(prevLean)
+        setProofMark(node, '')
         markFormulaTip(node, '未实证', '')
         return
       }
@@ -239,32 +242,59 @@
       var stencilHit = !verifiedHit && Number(hit.stencilGroundedCount) > 0
       var counterHit = !verifiedHit && !stencilHit && Number(hit.counterexampleCount) > 0
       markFormulaTip(node, formulaTipText(hit), hit.equationId || '')
-      if (!verifiedHit && !stencilHit && !counterHit) {
+      var proofBit = hit.hasSorry === 0 || hit.hasSorry === 1 || hit.hasSorry === '0' || hit.hasSorry === '1'
+      setProofMark(node, proofBit ? String(hit.hasSorry) : '')
+      if (!verifiedHit && !stencilHit && !counterHit && !proofBit) {
         if (prev && prev.parentNode) prev.parentNode.removeChild(prev)
+        if (prevLean && prevLean.parentNode) prevLean.parentNode.removeChild(prevLean)
         return
       }
-      var label = verifiedHit ? ('✔ ' + hit.verifiedCount) : (stencilHit ? ('⚙ ' + hit.stencilGroundedCount) : ('✗ ' + hit.counterexampleCount))
-      var color = verifiedHit ? '#15803d' : (stencilHit ? '#2563eb' : '#b91c1c')
-      if (prev) {
-        prev.textContent = label
-        prev.style.color = color
-        prev.setAttribute('data-equation-id', hit.equationId || '')
-        return
-      }
-      var btn = document.createElement('button')
-      btn.type = 'button'
-      btn.className = 'menmen-formula-badge'
-      btn.textContent = label
-      btn.setAttribute('data-equation-id', hit.equationId || '')
-      btn.style.cssText = 'display:inline-block;margin-left:6px;padding:0 4px;border:0;background:transparent;font-size:11px;line-height:1.2;vertical-align:super;cursor:pointer;color:' + color + ';'
-      btn.addEventListener('click', function (ev) {
-        ev.stopPropagation()
-        postToHost({
-          type: 'menmen-formula-badge-click',
-          equationId: btn.getAttribute('data-equation-id')
+      var label = verifiedHit ? ('✔ ' + hit.verifiedCount) : (stencilHit ? ('⚙ ' + hit.stencilGroundedCount) : (counterHit ? ('✗ ' + hit.counterexampleCount) : (Number(hit.hasSorry) === 1 ? '◐' : '⊢')))
+      var color = verifiedHit ? '#15803d' : (stencilHit ? '#2563eb' : (counterHit ? '#b91c1c' : (Number(hit.hasSorry) === 1 ? '#d97706' : '#4f46e5')))
+      var proofOnly = proofBit && !verifiedHit && !stencilHit && !counterHit
+      var btn = prev
+      if (!btn) {
+        btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'menmen-formula-badge'
+        btn.style.cssText = 'display:inline-block;margin-left:6px;padding:0 4px;border:0;background:transparent;font-size:11px;line-height:1.2;white-space:nowrap;vertical-align:super;cursor:pointer;'
+        btn.addEventListener('click', function (ev) {
+          ev.stopPropagation()
+          var id = btn.getAttribute('data-equation-id')
+          postToHost({
+            type: btn.getAttribute('data-menmen-proof-btn') === '1' ? 'menmen-formula-proof-open' : 'menmen-formula-badge-click',
+            equationId: id
+          })
         })
-      })
-      node.appendChild(btn)
+        node.appendChild(btn)
+      }
+      btn.textContent = label
+      btn.style.color = color
+      btn.style.fontSize = '11px'
+      btn.style.whiteSpace = 'nowrap'
+      btn.setAttribute('data-equation-id', hit.equationId || '')
+      btn.setAttribute('data-menmen-proof-btn', proofOnly ? '1' : '')
+      if (proofBit && !proofOnly) {
+        var leanBtn = prevLean
+        if (!leanBtn) {
+          leanBtn = document.createElement('button')
+          leanBtn.type = 'button'
+          leanBtn.className = 'menmen-formula-badge menmen-formula-badge-lean'
+          leanBtn.style.cssText = 'display:inline-block;margin-left:2px;padding:0 4px;border:0;background:transparent;font-size:11px;line-height:1.2;white-space:nowrap;vertical-align:super;cursor:pointer;'
+          leanBtn.addEventListener('click', function (ev) {
+            ev.stopPropagation()
+            postToHost({ type: 'menmen-formula-proof-open', equationId: leanBtn.getAttribute('data-equation-id') })
+          })
+          node.appendChild(leanBtn)
+        }
+        leanBtn.textContent = Number(hit.hasSorry) === 1 ? '◐' : '⊢'
+        leanBtn.style.color = Number(hit.hasSorry) === 1 ? '#d97706' : '#4f46e5'
+        leanBtn.style.fontSize = '11px'
+        leanBtn.style.whiteSpace = 'nowrap'
+        leanBtn.setAttribute('data-equation-id', hit.equationId || '')
+      } else if (prevLean && prevLean.parentNode) {
+        prevLean.parentNode.removeChild(prevLean)
+      }
     })
   }
 
@@ -286,6 +316,42 @@
     host.setAttribute('data-menmen-tip', text || '未入库 / 可右键锚定')
     if (equationId) host.setAttribute('data-menmen-eq', equationId)
     else host.removeAttribute('data-menmen-eq')
+  }
+
+  function setProofMark (node, value) {
+    var host = formulaHoverHost(node)
+    var on = value === '0' || value === '1'
+    if (node) {
+      if (on) node.setAttribute('data-menmen-proof', value)
+      else node.removeAttribute('data-menmen-proof')
+    }
+    if (host) {
+      if (on) host.setAttribute('data-menmen-proof', value)
+      else host.removeAttribute('data-menmen-proof')
+    }
+  }
+
+  function formulaMarked (hit, name) {
+    var nodes = []
+    function push (el) {
+      if (!el || nodes.indexOf(el) >= 0) return
+      nodes.push(el)
+    }
+    push(formulaHoverHost(hit))
+    if (hit && hit.closest) {
+      push(hit.closest('span.mathjax'))
+      push(hit.closest('.MathJax_Display, .katex-display, mjx-container'))
+    }
+    var source = formulaSource(hit)
+    push(source)
+    if (source) push(formulaHoverHost(source))
+    push(hit)
+    for (var i = 0; i < nodes.length; i++) {
+      if (!nodes[i].getAttribute) continue
+      var value = nodes[i].getAttribute(name)
+      if (value != null && value !== '') return value
+    }
+    return ''
   }
 
   var formulaTipEl = null
@@ -3271,6 +3337,104 @@
     })
   }
 
+  function openLeanMenu (e, hit) {
+    var old = document.getElementById('menmen-lean-menu')
+    if (old && old.parentNode) old.parentNode.removeChild(old)
+    var proof = formulaMarked(hit, 'data-menmen-proof')
+    var equationId = formulaMarked(hit, 'data-menmen-eq')
+    var sorry = proof === '1'
+    var verified = 0
+    for (var i = 0; i < formulaBadges.length; i++) {
+      if (formulaBadges[i] && equationId && formulaBadges[i].equationId === equationId) {
+        verified = Number(formulaBadges[i].verifiedCount || 0)
+        break
+      }
+    }
+    var menu = document.createElement('div')
+    menu.id = 'menmen-lean-menu'
+    menu.style.cssText = 'position:fixed;z-index:80;min-width:280px;max-width:360px;background:#fff;border:1px solid #e5e7eb;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.12);padding:4px 0;font-size:13px;'
+    function item (title, subtitle, status, fn) {
+      var b = document.createElement('button')
+      b.type = 'button'
+      b.style.cssText = 'display:flex;align-items:flex-start;justify-content:space-between;gap:12px;width:100%;text-align:left;border:0;background:transparent;padding:8px 12px;cursor:pointer;'
+      var left = document.createElement('span')
+      var name = document.createElement('span')
+      name.textContent = title
+      name.style.cssText = 'display:block;font-size:13px;line-height:1.3;'
+      left.appendChild(name)
+      if (subtitle) {
+        var sub = document.createElement('span')
+        sub.textContent = subtitle
+        sub.style.cssText = 'display:block;margin-top:2px;color:#6b7280;font-size:11px;line-height:1.3;'
+        left.appendChild(sub)
+      }
+      b.appendChild(left)
+      if (status) {
+        var right = document.createElement('span')
+        right.textContent = status
+        right.style.cssText = 'flex:none;color:#4b5563;font-size:12px;line-height:1.3;white-space:nowrap;'
+        b.appendChild(right)
+      }
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation()
+        if (menu.parentNode) menu.parentNode.removeChild(menu)
+        fn()
+      })
+      menu.appendChild(b)
+    }
+    item('⚙ 数学模型与实证', '算法归属 · 算子量纲 · 代码实证', verified > 0 ? ('✔ ' + verified) : '', function () { openFormulaDock(hit) })
+    item(sorry ? '◐ 形式化证明 (Lean)' : '⊢ 形式化证明 (Lean)', '原始签名 · 公理审计 · 分层证明树', sorry ? '◐ 含 sorry' : '⊢ 已证', function () {
+      postToHost({ type: 'menmen-formula-proof-open', equationId: equationId })
+    })
+    item('📋 复制 LaTeX 源码', '', '', function () {
+      var raw = texOf(hit) || ''
+      if (navigator.clipboard) navigator.clipboard.writeText(raw)
+    })
+    document.body.appendChild(menu)
+    var left = Math.max(8, e.clientX)
+    var top = Math.max(8, e.clientY)
+    var rect = menu.getBoundingClientRect()
+    if (left + rect.width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - rect.width - 8)
+    if (top + rect.height > window.innerHeight - 8) top = Math.max(8, window.innerHeight - rect.height - 8)
+    menu.style.left = left + 'px'
+    menu.style.top = top + 'px'
+    setTimeout(function () {
+      document.addEventListener('mousedown', function close (ev) {
+        if (menu.contains(ev.target)) return
+        document.removeEventListener('mousedown', close)
+        if (menu.parentNode) menu.parentNode.removeChild(menu)
+      })
+    }, 0)
+  }
+
+  document.addEventListener('toggle', function (e) {
+    var node = e.target
+    if (!node || node.tagName !== 'DETAILS' || !node.open) return
+    if (!node.querySelector) return
+    var found = node.querySelectorAll('span.mathjax, mjx-container, .MathJax, .katex')
+    if (!found.length) return
+    var untypeset = false
+    var collapsed = false
+    Array.prototype.forEach.call(found, function (el) {
+      if (el.matches && el.matches('span.mathjax')) {
+        var rendered = el.querySelector && el.querySelector('mjx-container, .MathJax, .katex')
+        var sibling = el.nextElementSibling
+        var beside = sibling && sibling.matches && sibling.matches('.MathJax_Display, mjx-container, .katex-display, .MathJax')
+        if (!rendered && !beside) untypeset = true
+      }
+      if (el.matches && (el.matches('mjx-container') || el.matches('.MathJax') || el.matches('.katex'))) {
+        var rect = el.getBoundingClientRect()
+        if (rect.width === 0 || rect.height === 0) collapsed = true
+      }
+    })
+    if (untypeset) typesetPending()
+    if (collapsed && isRealHub(realHub)) {
+      realHub.Queue(['Rerender', realHub, node], paintFormulaBadges)
+      return
+    }
+    if (!untypeset) paintFormulaBadges()
+  }, true)
+
   window.addEventListener('contextmenu', function (e) {
     var t = e.target
     if (t && t.nodeType === 3) t = t.parentElement
@@ -3283,6 +3447,11 @@
     e.stopPropagation()
     hideMathJaxMenu()
     setTimeout(hideMathJaxMenu, 0)
+    var proof = formulaMarked(hit, 'data-menmen-proof')
+    if (proof === '0' || proof === '1') {
+      openLeanMenu(e, hit)
+      return
+    }
     openFormulaDock(hit)
   }, true)
   document.addEventListener('mousedown', function (e) {
