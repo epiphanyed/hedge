@@ -128,12 +128,14 @@
       : document.querySelectorAll('#doc span.mathjax, .ui-view-area span.mathjax')
     if (nodes.length) {
       Array.prototype.forEach.call(nodes, function (n) {
-        if (!n.getAttribute('data-menmen-tex')) {
-          n.setAttribute('data-menmen-tex', (n.textContent || '').trim())
-        }
+        rememberTexSource(n)
         n.classList.remove('raw')
       })
       realHub.Queue(['Typeset', realHub, Array.prototype.slice.call(nodes)], function () {
+        Array.prototype.forEach.call(nodes, function (n) {
+          stampTexOnRender(n, rememberTexSource(n))
+          liftBlockMath(n)
+        })
         stripMathJaxMenu()
         paintFormulaBadges()
       })
@@ -146,9 +148,122 @@
 
   var formulaBadges = []
 
+  function looksLikeTex (s) {
+    return /\\[A-Za-z]|\\begin\{|_\{|\\\(|\\\[/.test(String(s || ''))
+  }
+
   function texScript (node) {
     if (!node || !node.querySelector) return null
-    return node.querySelector('script[type^="math/tex"], script[type="math/tex"], script')
+    var found = node.querySelector('script[type^="math/tex"]')
+    if (found && looksLikeTex(found.textContent)) return found
+    var prev = node.previousElementSibling
+    var guard = 0
+    while (prev && guard++ < 4) {
+      if (prev.matches && prev.matches('script[type^="math/tex"]') && looksLikeTex(prev.textContent)) return prev
+      if (prev.querySelector) {
+        found = prev.querySelector('script[type^="math/tex"]')
+        if (found && looksLikeTex(found.textContent)) return found
+      }
+      prev = prev.previousElementSibling
+    }
+    return null
+  }
+
+  function mathJaxOriginalText (node) {
+    var hub = window.MathJax && window.MathJax.Hub
+    if (!hub || typeof hub.getJaxFor !== 'function' || !node) return ''
+    var el = node
+    for (var i = 0; i < 8 && el; i++) {
+      try {
+        var jax = hub.getJaxFor(el)
+        if (jax && looksLikeTex(jax.originalText)) return String(jax.originalText).trim()
+      } catch (err) { /* ignore */ }
+      el = el.parentElement
+    }
+    return ''
+  }
+
+  function nearestMathSpan (node) {
+    var el = node
+    for (var hop = 0; hop < 8 && el; hop++) {
+      if (el.matches && el.matches('span.mathjax')) return el
+      var prev = el.previousElementSibling
+      var guard = 0
+      while (prev && guard++ < 5) {
+        if (prev.matches && prev.matches('span.mathjax')) return prev
+        if (prev.querySelector) {
+          var inner = prev.querySelector('span.mathjax')
+          if (inner) return inner
+        }
+        prev = prev.previousElementSibling
+      }
+      el = el.parentElement
+    }
+    return null
+  }
+
+  function stampTexOnRender (source, raw) {
+    if (!source || !looksLikeTex(raw)) return
+    var sib = source.nextElementSibling
+    for (var i = 0; i < 4 && sib; i++) {
+      var hit = sib.matches && sib.matches('.MathJax_Display, .MathJax, .MathJax_SVG, .MathJax_SVG_Display, mjx-container')
+      if (!hit && sib.querySelector) hit = sib.querySelector('.MathJax, .MathJax_Display, mjx-container')
+      if (hit) {
+        if (sib.setAttribute) sib.setAttribute('data-menmen-tex', raw)
+        var frames = sib.querySelectorAll ? sib.querySelectorAll('.MathJax, .MathJax_SVG, mjx-container') : []
+        Array.prototype.forEach.call(frames, function (frame) {
+          if (frame.setAttribute) frame.setAttribute('data-menmen-tex', raw)
+        })
+      }
+      if (sib.matches && sib.matches('span.mathjax')) break
+      sib = sib.nextElementSibling
+    }
+  }
+
+  function rememberTexSource (node) {
+    if (!node || !node.setAttribute) return ''
+    var prev = node.getAttribute('data-menmen-tex') || ''
+    var script = texScript(node)
+    var raw = script && script.textContent ? script.textContent.trim() : ''
+    if (looksLikeTex(raw)) {
+      node.setAttribute('data-menmen-tex', raw)
+      return raw
+    }
+    if (looksLikeTex(prev)) return prev
+    if (prev && !(node.querySelector && node.querySelector('.MathJax, .MathJax_Display, mjx-container, .katex'))) return prev
+    if (node.querySelector && node.querySelector('.MathJax, .MathJax_Display, mjx-container, .katex')) return prev
+    raw = (node.textContent || '').trim()
+    if (looksLikeTex(raw) || (raw && raw.indexOf('\\') < 0 && raw.length < 80)) {
+      node.setAttribute('data-menmen-tex', raw)
+      return raw
+    }
+    return prev
+  }
+
+  function liftBlockMath (node) {
+    if (!node) return
+    ensureFormulaChromeStyle()
+    var box = null
+    if (node.matches && node.matches('.MathJax_Display, mjx-container')) box = node
+    else if (node.querySelector) box = node.querySelector('.MathJax_Display, mjx-container')
+    if (!box && node.nextElementSibling && node.nextElementSibling.matches && node.nextElementSibling.matches('.MathJax_Display, mjx-container')) {
+      box = node.nextElementSibling
+    }
+    if (!box) return
+    var wrap = box.closest ? box.closest('span.mathjax') : null
+    if (!wrap && node.matches && node.matches('span.mathjax')) wrap = node
+    if (wrap && wrap.style) {
+      wrap.style.display = 'block'
+      wrap.style.textAlign = 'center'
+    }
+  }
+
+  function ensureFormulaChromeStyle () {
+    if (document.getElementById('menmen-formula-chrome-style')) return
+    var style = document.createElement('style')
+    style.id = 'menmen-formula-chrome-style'
+    style.textContent = 'span.mathjax:has(.MathJax_Display),span.mathjax:has(mjx-container[display="true"]){display:block;text-align:center;}.menmen-formula-dock-math span.mathjax{display:block;text-align:center;}'
+    ;(document.head || document.documentElement).appendChild(style)
   }
 
   function plainMathText (node) {
@@ -163,13 +278,36 @@
 
   function texOf (node) {
     if (!node) return ''
-    var stored = node.getAttribute && node.getAttribute('data-menmen-tex')
-    if (stored) return stored
     var script = texScript(node)
     var raw = script && script.textContent ? script.textContent.trim() : ''
-    if (!raw) raw = plainMathText(node)
-    if (raw && node.setAttribute) node.setAttribute('data-menmen-tex', raw)
-    return raw
+    if (looksLikeTex(raw)) {
+      if (node.setAttribute) node.setAttribute('data-menmen-tex', raw)
+      return raw
+    }
+    var stored = node.getAttribute && node.getAttribute('data-menmen-tex')
+    if (looksLikeTex(stored)) return stored
+    var jax = mathJaxOriginalText(node)
+    if (looksLikeTex(jax)) {
+      if (node.setAttribute) node.setAttribute('data-menmen-tex', jax)
+      return jax
+    }
+    var span = nearestMathSpan(node)
+    if (span && span !== node) {
+      var fromSpan = texOf(span)
+      if (looksLikeTex(fromSpan)) return fromSpan
+    }
+    var rendered = node.querySelector && node.querySelector('.MathJax, .MathJax_Display, mjx-container, .katex')
+    if (rendered) return stored || ''
+    if (stored) return stored
+    raw = plainMathText(node)
+    return looksLikeTex(raw) ? raw : ''
+  }
+
+  function formulaLatex (node) {
+    var raw = texOf(node)
+    if (looksLikeTex(raw)) return raw
+    if (raw && !(node && node.querySelector && node.querySelector('.MathJax, .MathJax_Display, mjx-container, .katex'))) return raw
+    return ''
   }
 
   function normTex (s) {
@@ -367,18 +505,44 @@
 
   function formulaBlock (node) {
     if (!node || !node.closest) return null
-    return node.closest('.MathJax_Display, .katex-display, mjx-container, .MathJax, .katex, span.mathjax')
+    var display = node.closest('.MathJax_Display, .katex-display')
+    if (display) return display
+    var mjx = node.closest('mjx-container')
+    if (mjx) return mjx
+    return node.closest('.MathJax, .katex, span.mathjax')
+  }
+
+  function mathContentBox (root) {
+    if (!root) return null
+    if (root.matches && root.matches('mjx-container')) return root
+    if (!root.querySelector) return null
+    var mjx = root.querySelector('mjx-container')
+    if (mjx) return mjx
+    // MathJax 2 的 .MathJax 只是一行高的 strut，多行 cases 的绘制盒在 .math 上。
+    var painted = root.querySelector('.MathJax_Display .math, .MathJax .math')
+    if (painted) return painted
+    return root.querySelector('.MathJax_Display > .MathJax, .MathJax')
+  }
+
+  function mathVisualBox (node) {
+    if (!node) return null
+    liftBlockMath(node)
+    var box = mathContentBox(node)
+    if (box) return box
+    var next = node.nextElementSibling
+    if (next) {
+      var sib = mathContentBox(next)
+      if (sib) return sib
+    }
+    return node
   }
 
   function formulaGlyph (block) {
-    if (!block) return null
-    var inner = block.matches && block.matches('.MathJax, .katex, mjx-container')
-      ? block
-      : (block.querySelector ? block.querySelector('.MathJax, .katex, mjx-container') : null)
-    var el = inner || block
+    var el = mathVisualBox(block)
+    if (!el) return null
     var rect = el.getBoundingClientRect()
-    if ((rect.width < 2 || rect.height < 2) && el.nextElementSibling) {
-      var sib = el.nextElementSibling
+    if ((rect.width < 2 || rect.height < 2) && block && block.nextElementSibling) {
+      var sib = block.nextElementSibling
       if (sib.matches && sib.matches('.MathJax_Display, .katex-display, .MathJax, .katex, mjx-container')) return sib
     }
     return el
@@ -580,13 +744,8 @@
 
   function formulaSource (node) {
     if (!node) return null
-    if (node.matches && node.matches('span.mathjax')) return node
-    if (node.querySelector) {
-      var inner = node.querySelector('span.mathjax')
-      if (inner) return inner
-    }
-    var prev = node.previousElementSibling
-    if (prev && prev.matches && prev.matches('span.mathjax')) return prev
+    var span = nearestMathSpan(node)
+    if (span) return span
     return node
   }
 
@@ -646,11 +805,11 @@
       geomRaf = 0
       if (anchorCard && anchorFormula) {
         drawAnchorBeziers()
-        postFormulaGeom(anchorFormula, true)
+        postFormulaGeom(mathVisualBox(anchorFormula) || anchorFormula, true)
       } else if (formulaDock && dockTipBlock) {
         drawDockBeziers()
       } else if (geomHold && anchorFormula) {
-        postFormulaGeom(anchorFormula, true)
+        postFormulaGeom(mathVisualBox(anchorFormula) || anchorFormula, true)
       }
     })
   }
@@ -680,7 +839,8 @@
     }
     var svg = ensureAnchorSvg()
     clearAnchorBeziers()
-    var a = anchorFormula.getBoundingClientRect()
+    var anchorBox = mathVisualBox(anchorFormula) || anchorFormula
+    var a = anchorBox.getBoundingClientRect()
     var c = anchorCard.getBoundingClientRect()
     var x0 = a.right
     var y0 = a.top + a.height / 2
@@ -708,7 +868,7 @@
 
   function drawDockBeziers () {
     if (!formulaDock || !dockTipBlock || !dockTipBlock.isConnected) return
-    var glyph = formulaGlyph(dockTipBlock) || dockTipBlock
+    var glyph = mathVisualBox(dockTipBlock) || formulaGlyph(dockTipBlock) || dockTipBlock
     var glyphRect = glyph.getBoundingClientRect()
     var bubble = glyphRect
     if (hoverFrame && hoverFrame.style.display === 'block') {
@@ -764,7 +924,7 @@
     hideFormulaTip()
     hideAnchorCard(false)
     var span = formulaSource(hit)
-    var raw = texOf(span) || (span.textContent || '').trim()
+    var raw = formulaLatex(span)
     if (!raw) return
     var key = normTex(raw)
     var occ = formulaOccurrence(span, key)
@@ -858,7 +1018,10 @@
       '.menmen-formula-dock-body{overflow-y:auto!important;padding:0.4rem 0.65rem 0.55rem;flex:1 1 auto!important;min-height:0!important;}',
       '.menmen-formula-dock-cover{display:inline-block;margin:0.2rem 0 0.6rem;padding:0.15rem 0.5rem;border-radius:999px;background:#f1f5f9;font-size:12px;}',
       '.night .menmen-formula-dock-cover,body.night .menmen-formula-dock-cover{background:#2a2a2a;}',
-      '.menmen-formula-dock-math{text-align:center;padding:0.2rem 0 0.35rem;}',
+      '.menmen-formula-dock-math{text-align:center;padding:0.2rem 0 0.35rem;line-height:normal;overflow:visible;}',
+      '.menmen-formula-dock-math span.mathjax{display:block;text-align:center;line-height:normal;overflow:visible;}',
+      '.menmen-formula-dock-math .MathJax_Display{display:block;width:100%;margin:0.35em 0;text-align:center;line-height:normal;}',
+      '.menmen-formula-dock-math .MathJax{line-height:0;}',
       '.menmen-formula-dock-sec{border-top:1px solid #e2e8f0;padding-top:0.28rem;margin-top:0.28rem;}',
       '.night .menmen-formula-dock-sec,body.night .menmen-formula-dock-sec{border-color:#3a3a3a;}',
       '.menmen-formula-dock-sec > button{width:100%;text-align:left;border:0;background:transparent;color:inherit;font-weight:650;cursor:pointer;padding:0.25rem 0;}',
@@ -905,14 +1068,23 @@
       '.menmen-ast-hold{height:240px;display:flex;align-items:center;justify-content:center;border:1px dashed #cbd5e1;border-radius:10px;color:#64748b;background:#f8fafc;}',
       '.menmen-ast-hold[hidden]{display:none;}',
       '.night .menmen-ast-hold,body.night .menmen-ast-hold{background:#171717;border-color:#404040;color:#cbd5e1;}',
-      '.menmen-ast-modal{position:fixed;inset:0;z-index:10150;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:1.2rem;}',
-      '.menmen-ast-modal-card{width:min(960px,94vw);max-height:92vh;display:flex;flex-direction:column;background:#fff;color:#0f172a;border-radius:12px;box-shadow:0 24px 60px rgba(15,23,42,.28);overflow:hidden;}',
+      '.menmen-ast-modal{position:fixed;inset:0;z-index:10150;background:rgba(15,23,42,.45);}',
+      '.menmen-ast-modal-card{position:fixed;left:3vw;top:4vh;width:min(960px,94vw);height:min(860px,92vh);min-width:min(420px,94vw);min-height:min(280px,80vh);display:flex;flex-direction:column;background:#fff;color:#0f172a;border-radius:12px;box-shadow:0 24px 60px rgba(15,23,42,.28);overflow:hidden;}',
+      '.menmen-ast-modal-card.is-full{left:0!important;top:0!important;width:100vw!important;height:100vh!important;border-radius:0;}',
       '.night .menmen-ast-modal-card,body.night .menmen-ast-modal-card{background:#1f1f1f;color:#ededed;}',
-      '.menmen-ast-modal-head{display:flex;align-items:center;gap:0.5rem;padding:0.7rem 0.9rem;border-bottom:1px solid #e2e8f0;flex:none;}',
+      '.menmen-ast-modal-head{display:flex;align-items:center;gap:0.5rem;padding:0.7rem 0.9rem;border-bottom:1px solid #e2e8f0;flex:none;cursor:move;user-select:none;touch-action:none;}',
+      '.menmen-ast-modal-head .menmen-ast-tool{cursor:pointer;touch-action:auto;}',
       '.night .menmen-ast-modal-head,body.night .menmen-ast-modal-head{border-color:#3a3a3a;}',
       '.menmen-ast-modal-title{flex:1;font-weight:650;}',
-      '.menmen-ast-modal-stage{min-height:0;padding:0.4rem 0.8rem 0.2rem;}',
-      '.menmen-ast-modal-stage .menmen-ast-svg{height:min(64vh,620px);background:transparent;border:0;}',
+      '.menmen-ast-modal-stage{flex:1;min-height:0;display:flex;flex-direction:column;padding:0.4rem 0.8rem 0.2rem;}',
+      '.menmen-ast-modal-stage .menmen-ast-svg{flex:1 1 auto;width:100%;height:100%;min-height:0;background:transparent;border:0;}',
+      '.menmen-ast-modal-card>.menmen-ast-edit{flex:none;margin:0 0.8rem;}',
+      '.menmen-ast-modal-card>.menmen-ast-flow{flex:none;margin:0.35rem 0.8rem 0.75rem;max-height:5.2rem;overflow:auto;}',
+      '.menmen-ast-resize{position:absolute;z-index:3;touch-action:none;}',
+      '.menmen-ast-resize.e{top:36px;right:0;width:8px;bottom:14px;cursor:ew-resize;}',
+      '.menmen-ast-resize.s{left:12px;right:14px;bottom:0;height:8px;cursor:ns-resize;}',
+      '.menmen-ast-resize.se{right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 50%,#94a3b8 50%,#94a3b8 62%,transparent 62%);}',
+      '.menmen-ast-modal-card.is-full .menmen-ast-resize{display:none;}',
       '.night .menmen-ast-modal-stage .menmen-ast-svg,body.night .menmen-ast-modal-stage .menmen-ast-svg{background:transparent;}',
       '.menmen-ast-svg{width:100%;height:240px;display:block;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;touch-action:none;user-select:none;}',
       '.night .menmen-ast-svg,body.night .menmen-ast-svg{background:#171717;border-color:#404040;}',
@@ -928,29 +1100,29 @@
       '.menmen-ast-flag{border:0;border-radius:999px;padding:0.15rem 0.5rem;font-size:11px;font-weight:650;background:#f3e8ff;color:#6b21a8;white-space:nowrap;}',
       '.menmen-ast-flag.is-branch{background:#fef3c7;color:#92400e;}',
       '.menmen-ast-node{cursor:grab;}',
-      '.menmen-ast-op circle{fill:#e0f2fe;stroke:#0284c7;stroke-width:1.5;}',
-      '.menmen-ast-leaf circle{fill:#f1f5f9;stroke:#64748b;stroke-width:1.5;}',
-      '.menmen-ast-out circle{fill:#f3e8ff;stroke:#7e22ce;stroke-width:1.5;}',
+      '.menmen-ast-op circle,.menmen-ast-op rect{fill:#e0f2fe;stroke:#0284c7;stroke-width:1.5;}',
+      '.menmen-ast-leaf circle,.menmen-ast-leaf rect{fill:#f1f5f9;stroke:#64748b;stroke-width:1.5;}',
+      '.menmen-ast-out circle,.menmen-ast-out rect{fill:#f3e8ff;stroke:#7e22ce;stroke-width:1.5;}',
       '.menmen-ast-conditional polygon{fill:#fef3c7;stroke:#d97706;stroke-width:2;}',
       '.menmen-ast-conditional text{fill:#78350f;}',
       '.night .menmen-ast-conditional polygon,body.night .menmen-ast-conditional polygon{fill:#78350f;stroke:#f59e0b;}',
       '.night .menmen-ast-conditional text,body.night .menmen-ast-conditional text{fill:#fef3c7;}',
       '.menmen-ast-tool.is-branch{border-color:#d97706;background:#fffbeb;color:#92400e;}',
       '.night .menmen-ast-tool.is-branch,body.night .menmen-ast-tool.is-branch{background:#451a03;color:#fef3c7;border-color:#d97706;}',
-      '.menmen-ast-loop circle{fill:#f3e8ff;stroke:#9333ea;stroke-width:1.6;}',
-      '.menmen-ast-join circle{fill:#fff;stroke:#d97706;stroke-width:1.5;}',
+      '.menmen-ast-loop circle,.menmen-ast-loop rect{fill:#f3e8ff;stroke:#9333ea;stroke-width:1.6;}',
+      '.menmen-ast-join circle,.menmen-ast-join rect{fill:#fff;stroke:#d97706;stroke-width:1.5;}',
       '.menmen-ast-loop text{font-size:9px;}',
       '.menmen-ast-node text{font-size:11px;font-weight:700;text-anchor:middle;dominant-baseline:central;}',
       '.menmen-ast-op text{fill:#0369a1;}',
       '.menmen-ast-leaf text{fill:#334155;font-weight:600;}',
       '.menmen-ast-out text{fill:#6b21a8;}',
-      '.night .menmen-ast-op circle,body.night .menmen-ast-op circle{fill:#0c4a6e;stroke:#38bdf8;}',
-      '.night .menmen-ast-leaf circle,body.night .menmen-ast-leaf circle{fill:#262626;stroke:#94a3b8;}',
-      '.night .menmen-ast-out circle,body.night .menmen-ast-out circle{fill:#3b0764;stroke:#c084fc;}',
+      '.night .menmen-ast-op circle,.night .menmen-ast-op rect,body.night .menmen-ast-op circle,body.night .menmen-ast-op rect{fill:#0c4a6e;stroke:#38bdf8;}',
+      '.night .menmen-ast-leaf circle,.night .menmen-ast-leaf rect,body.night .menmen-ast-leaf circle,body.night .menmen-ast-leaf rect{fill:#262626;stroke:#94a3b8;}',
+      '.night .menmen-ast-out circle,.night .menmen-ast-out rect,body.night .menmen-ast-out circle,body.night .menmen-ast-out rect{fill:#3b0764;stroke:#c084fc;}',
       '.night .menmen-ast-op text,body.night .menmen-ast-op text{fill:#e0f2fe;}',
       '.night .menmen-ast-leaf text,body.night .menmen-ast-leaf text{fill:#ededed;}',
       '.night .menmen-ast-out text,body.night .menmen-ast-out text{fill:#f3e8ff;}',
-      '.menmen-ast-node.is-selected circle,.menmen-ast-node.is-selected polygon{stroke:#f59e0b;stroke-width:2.5;}',
+      '.menmen-ast-node.is-selected circle,.menmen-ast-node.is-selected polygon,.menmen-ast-node.is-selected rect{stroke:#f59e0b;stroke-width:2.5;}',
       '.menmen-ast-edit{display:flex;flex-wrap:wrap;gap:0.35rem;align-items:center;margin-top:0.45rem;}',
       '.menmen-ast-edit[hidden]{display:none;}',
       '.menmen-ast-edit input,.menmen-ast-edit select{width:auto;min-width:4.5rem;max-width:10rem;border:1px solid #cbd5e1;border-radius:6px;padding:0.2rem 0.4rem;background:#fff;color:#0f172a;font:inherit;}',
@@ -1022,6 +1194,16 @@
       best = text
     }
     return best.slice(0, 80)
+  }
+
+  function suggestFnModelName (node) {
+    var root = previewRoot() || (typeof document !== 'undefined' ? document.body : null)
+    var text = root ? (root.innerText || root.textContent || '') : ''
+    var named = /计算图核名称\s*[：:]\s*`([^`]+)`/.exec(text)
+    if (named && named[1]) return named[1].trim()
+    var model = /"schema"\s*:\s*"fn-model"[\s\S]{0,240}?"name"\s*:\s*"([^"]+)"/.exec(text)
+    if (model && model[1]) return model[1].trim()
+    return ''
   }
 
   var GREEK_CHAR = {
@@ -1137,7 +1319,7 @@
     return op === '+' || op === '-' || op === '*' || op === '/' || op === 'neg' || op === 'eq' || op === '='
   }
   function isStructuralOp (op) {
-    return op === 'sum' || op === 'prod' || op === 'branch' || op === 'phi' || op === 'pow' || isRelOp(op)
+    return op === 'sum' || op === 'prod' || op === 'branch' || op === 'cases' || op === 'and' || op === 'phi' || op === 'pow' || isRelOp(op)
   }
   function isRelOp (op) {
     return op === '>=' || op === '<=' || op === '>' || op === '<' || op === '!=' || op === '==' || op === '~=' || op === 'in' || op === 'notin'
@@ -1180,8 +1362,73 @@
     return !implText(op)
   }
 
+  function unquoteMathText (s) {
+    var t = String(s || '')
+    if (t.length >= 2 && t.charAt(0) === "'" && t.charAt(t.length - 1) === "'") return t.slice(1, -1)
+    return t
+  }
+
+  /** 线性名字里的 _ / ^ 只表示 TeX 脚本。算子本名（partial_derivative 等）不拆。 */
+  function scriptParts (label) {
+    var raw = unquoteMathText(label)
+    if (!raw || AST_FUNCS[raw] || (raw.indexOf('_') < 0 && raw.indexOf('^') < 0)) return null
+    var i = 0
+    var base = ''
+    while (i < raw.length && raw.charAt(i) !== '_' && raw.charAt(i) !== '^') base += raw.charAt(i++)
+    if (!base || i >= raw.length || !/^\\?[A-Za-z][A-Za-z0-9]*$/.test(base)) return null
+    var sub = ''
+    var sup = ''
+    while (i < raw.length) {
+      var mark = raw.charAt(i)
+      if (mark !== '_' && mark !== '^') return null
+      i++
+      var body = ''
+      if (raw.charAt(i) === '{') {
+        var depth = 1
+        i++
+        while (i < raw.length && depth) {
+          var ch = raw.charAt(i++)
+          if (ch === '{') depth++
+          else if (ch === '}') depth--
+          if (depth) body += ch
+        }
+      } else {
+        while (i < raw.length && raw.charAt(i) !== '_' && raw.charAt(i) !== '^') body += raw.charAt(i++)
+      }
+      body = unquoteMathText(body)
+      if (!body) return null
+      if (mark === '_') sub = body
+      else sup = body
+    }
+    if (!sub && !sup) return null
+    return { base: base, sub: sub, sup: sup }
+  }
+
+  function paintScriptLabel (textEl, label) {
+    if (!textEl) return
+    while (textEl.firstChild) textEl.removeChild(textEl.firstChild)
+    var parts = scriptParts(label)
+    if (!parts) {
+      textEl.textContent = label == null ? '' : String(label)
+      return
+    }
+    function tspan (cls, value, dy) {
+      var el = document.createElementNS('http://www.w3.org/2000/svg', 'tspan')
+      if (cls) {
+        el.setAttribute('class', cls)
+        el.setAttribute('font-size', '8')
+      }
+      if (dy) el.setAttribute('dy', dy)
+      el.textContent = value
+      return el
+    }
+    textEl.appendChild(tspan('', parts.base, parts.sub && !parts.sup ? '-0.35em' : parts.sup && !parts.sub ? '0.25em' : '0'))
+    if (parts.sub) textEl.appendChild(tspan('menmen-ast-sub', parts.sub, '0.7em'))
+    if (parts.sup) textEl.appendChild(tspan('menmen-ast-sup', parts.sup, parts.sub ? '-1.15em' : '-0.85em'))
+  }
+
   function astDisplay (token) {
-    var raw = String(token || '')
+    var raw = String(token || '').replace(/^\u0001/, '')
     var named = {
       '\\omega': 'ω', '\\phi': 'ϕ', '\\varphi': 'ϕ', '\\theta': 'θ', '\\alpha': 'α', '\\beta': 'β',
       '\\gamma': 'γ', '\\delta': 'δ', '\\lambda': 'λ', '\\mu': 'μ', '\\pi': 'π', '\\sigma': 'σ', '\\tau': 'τ'
@@ -1190,6 +1437,16 @@
     if (GREEK_CHAR[raw]) return raw
     var name = raw.replace(/^\\/, '')
     if (named['\\' + name]) return named['\\' + name]
+    var glyph = {
+      alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', epsilonSymbol: 'ε', varepsilon: 'ε',
+      zeta: 'ζ', eta: 'η', theta: 'θ', thetaSymbol: 'ϑ', vartheta: 'ϑ', iota: 'ι', kappa: 'κ',
+      lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', Pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ',
+      phi: 'φ', phiSymbol: 'ϕ', varphi: 'ϕ', chi: 'χ', psi: 'ψ', omega: 'ω',
+      Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Sigma: 'Σ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω',
+      ExponentialE: 'e', ImaginaryUnit: 'i', Infinity: '∞', PositiveInfinity: '∞', NegativeInfinity: '−∞'
+    }
+    if (glyph[name]) return glyph[name]
+    if (glyph[raw]) return glyph[raw]
     return name || '?'
   }
 
@@ -1198,15 +1455,15 @@
       .replace(/\\frac\{\s*\\partial\s+([^{}]+)\}\{\s*\\partial\s*([^{}]+)\s*\}/g, function (_, num, den) {
         var axis = String(den).replace(/\\/g, '').trim()
         var op = axis === 't' ? 'd_dt' : 'partial_derivative'
-        return ' ' + op + '(' + String(num).trim() + ') '
+        return ' \u0001' + op + '(' + String(num).trim() + ') '
       })
-      .replace(/\\partial_\{t\}|\\partial_t/g, ' d_dt ')
-      .replace(/\\partial/g, ' partial_derivative ')
-      .replace(/\\nabla\s*\^\s*\{?\s*2\s*\}?/g, ' laplacian ')
-      .replace(/\\nabla\s*\\cdot/g, ' divergence ')
-      .replace(/\\nabla\s*\\times/g, ' curl ')
-      .replace(/\\nabla/g, ' gradient ')
-      .replace(/\\Delta|\\triangle/g, ' laplacian ')
+      .replace(/\\partial_\{t\}|\\partial_t/g, ' \u0001d_dt ')
+      .replace(/\\partial/g, ' \u0001partial_derivative ')
+      .replace(/\\nabla\s*\^\s*\{?\s*2\s*\}?/g, ' \u0001laplacian ')
+      .replace(/\\nabla\s*\\cdot/g, ' \u0001divergence ')
+      .replace(/\\nabla\s*\\times/g, ' \u0001curl ')
+      .replace(/\\nabla/g, ' \u0001gradient ')
+      .replace(/\\triangle/g, ' \u0001laplacian ')
   }
 
   function stripTexDelimiters (latex) {
@@ -1222,6 +1479,17 @@
       .replace(/\\cdot|\\times|·|⋅/g, '*')
   }
 
+  function rewriteFrac (src) {
+    var s = String(src || '')
+    var guard = 0
+    while (guard++ < 12) {
+      var next = s.replace(/\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, '(($1)/($2))')
+      if (next === s) break
+      s = next
+    }
+    return s
+  }
+
   function rewriteRelations (src) {
     return String(src)
       .replace(/≥/g, ' >= ')
@@ -1231,8 +1499,8 @@
       .replace(/\\leq|\\leqslant|\\le(?![A-Za-z])/g, ' <= ')
       .replace(/\\neq|\\ne(?![A-Za-z])/g, ' != ')
       .replace(/\\approx/g, ' ~= ')
-      .replace(/\\notin/g, ' notin ')
-      .replace(/\\in(?![A-Za-z])/g, ' in ')
+      .replace(/\\notin/g, ' \u0002notin ')
+      .replace(/\\in(?![A-Za-z])/g, ' \u0002in ')
       .replace(/\\gt(?![A-Za-z])/g, ' > ')
       .replace(/\\lt(?![A-Za-z])/g, ' < ')
   }
@@ -1252,33 +1520,129 @@
     })
   }
 
-  function protectSubscripts (src) {
-    return String(src)
-      .replace(/(\\[A-Za-z]+|[A-Za-z])_\{([^{}]+)\}/g, function (_, base, sub) {
-        return ' ' + String(base).replace(/\\/g, '') + '_{' + String(sub).replace(/\s+/g, '') + '} '
-      })
-      .replace(/([A-Za-z])_([A-Za-z0-9])(?![A-Za-z0-9_{])/g, ' $1_$2 ')
-  }
-
-  function protectTimeCalls (src) {
-    return String(src).replace(/(^|[^A-Za-z\\])([A-Za-z])\s*\(\s*([tkni])\s*([+\-]\s*\d+)?\s*\)/g, function (_, pre, base, idx, delta) {
-      return pre + ' ' + base + '(' + idx + (delta ? String(delta).replace(/\s+/g, '') : '') + ') '
-    })
-  }
-
   function protectDots (src) {
-    return String(src).replace(/\\dot\s*\{([A-Za-z])\}/g, ' dot($1) ')
+    return String(src).replace(/\\dot\s*\{([A-Za-z])\}/g, ' \u0001dot($1) ')
   }
 
   function prepAstSource (latex) {
-    return protectTimeCalls(protectDots(protectSubscripts(rewriteRelations(rewriteSums(rewriteCalculus(stripTexNoise(stripTexDelimiters(latex))))))))
+    return protectDots(rewriteRelations(rewriteSums(rewriteCalculus(rewriteFrac(stripTexNoise(stripTexDelimiters(latex)))))))
+  }
+
+  function readAstBrace (s, i) {
+    if (s.charAt(i) !== '{') return null
+    var depth = 0
+    var body = ''
+    for (var k = i; k < s.length; k++) {
+      var ch = s.charAt(k)
+      if (ch === '{') {
+        if (depth > 0) body += ch
+        depth++
+      } else if (ch === '}') {
+        depth--
+        if (depth === 0) return { body: body, end: k + 1 }
+        body += ch
+      } else if (depth > 0) body += ch
+    }
+    return null
+  }
+
+  function flattenAtomText (body) {
+    var s = String(body || '')
+    var guard = 0
+    while (guard++ < 6) {
+      var next = s.replace(/\\(?:text|mathrm|mathbf|mathit|operatorname)\s*\{([^{}]*)\}/g, '$1')
+      if (next === s) break
+      s = next
+    }
+    return s.replace(/\\([A-Za-z]+)/g, '$1').replace(/[^\p{L}\p{N}_+\-]/gu, '')
+  }
+
+  function skipAstSpace (s, i) {
+    while (i < s.length && /\s/.test(s.charAt(i))) i++
+    return i
+  }
+
+  function readAstSubscript (s, i) {
+    i = skipAstSpace(s, i)
+    if (s.charAt(i) !== '_') return null
+    var j = skipAstSpace(s, i + 1)
+    if (s.charAt(j) === '{') {
+      var grp = readAstBrace(s, j)
+      if (!grp) return null
+      return { text: flattenAtomText(grp.body), end: grp.end }
+    }
+    if (/[A-Za-z0-9]/.test(s.charAt(j))) return { text: s.charAt(j), end: j + 1 }
+    return null
   }
 
   function tokenizeAst (src) {
-    var re = /CASES\d+|(?:sum|prod)loop\[[^\]]+\]|dot\([A-Za-z]\)|[A-Za-z]\([tkni](?:[+\-]\d+)?\)|>=|<=|!=|==|~=|notin|\\[A-Za-z]+|partial_derivative|laplacian|divergence|gradient|d_dt|set_intersect|set_union|set_diff|power_set|curl|sin|cos|tan|cot|sec|csc|log|ln|exp|sqrt|abs|in|[A-Za-z]+_\{[^{}]+\}|[A-Za-z]_[A-Za-z0-9+\-]+|[A-Za-z]|[\u0370-\u03FF]|[0-9]+(?:\.[0-9]+)?|\^|[+\-*/()=<>]/g
+    var s = String(src || '')
     var out = []
-    var match
-    while ((match = re.exec(src))) out.push(match[0])
+    var i = 0
+    var ROMAN = /^\\(text|mathrm|mathbf|mathit|operatorname)/
+    function pushIdent (name, asFunc) {
+      if (!name) return
+      out.push(asFunc ? '\u0001' + name : name)
+    }
+    while (i < s.length) {
+      var c = s.charAt(i)
+      if (/\s/.test(c)) { i++; continue }
+      var rest = s.slice(i)
+      if (c === '\u0001' || c === '\u0002') {
+        var marked = /^[\u0001\u0002][A-Za-z_][A-Za-z0-9_]*/.exec(rest)
+        if (marked) {
+          out.push(c === '\u0001' ? marked[0] : marked[0].slice(1))
+          i += marked[0].length
+          continue
+        }
+      }
+      var frozen = /^(?:CASES\d+|(?:sum|prod)loop\[[^\]]+\])/.exec(rest)
+      if (frozen) { out.push(frozen[0]); i += frozen[0].length; continue }
+      var rel = /^(?:>=|<=|!=|==|~=)/.exec(rest)
+      if (rel) { out.push(rel[0]); i += rel[0].length; continue }
+      var num = /^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(rest)
+      if (num) { out.push(num[0]); i += num[0].length; continue }
+      var roman = ROMAN.exec(rest)
+      if (roman) {
+        var at = skipAstSpace(s, i + roman[0].length)
+        var grp = readAstBrace(s, at)
+        if (grp) {
+          var name = flattenAtomText(grp.body)
+          var sub = readAstSubscript(s, grp.end)
+          if (sub) name += '_' + sub.text
+          var base = name.split('_')[0]
+          pushIdent(name, roman[1] === 'operatorname' || !!AST_FUNCS[base])
+          i = sub ? sub.end : grp.end
+          continue
+        }
+      }
+      if (c === '\\' && s.charAt(i + 1) === '\\') { out.push('\\\\'); i += 2; continue }
+      if (c === '\\') {
+        var mac = /^\\([A-Za-z]+)/.exec(rest)
+        if (mac) {
+          var subMac = readAstSubscript(s, i + mac[0].length)
+          var macName = subMac ? mac[1] + '_' + subMac.text : mac[1]
+          if (subMac || AST_FUNCS[mac[1]]) pushIdent(macName, !!AST_FUNCS[mac[1]])
+          else out.push('\\' + mac[1])
+          i = subMac ? subMac.end : i + mac[0].length
+          continue
+        }
+      }
+      if (/[A-Za-z]/.test(c)) {
+        var subLetter = readAstSubscript(s, i + 1)
+        if (subLetter) {
+          pushIdent(c + '_' + subLetter.text, !!AST_FUNCS[c])
+          i = subLetter.end
+          continue
+        }
+        out.push(c)
+        i++
+        continue
+      }
+      if ('{}[]|&^\\+-*/()=<>,_'.indexOf(c) >= 0) { out.push(c); i++; continue }
+      out.push('UNK:' + c)
+      i++
+    }
     return out
   }
 
@@ -1290,24 +1654,53 @@
     return !!t && /^CASES\d+$/.test(t)
   }
 
-  function insertImplicit (toks) {
+  function insertImplicit (toks, equationLhs) {
     var out = []
-    function isFunc (t) { return !!(t && AST_FUNCS[String(t).replace(/^\\/, '')]) }
+    function plainName (t) { return String(t || '').replace(/^\u0001/, '').replace(/^\\/, '') }
+    function isFunc (t) {
+      if (!t) return false
+      if (String(t).charAt(0) === '\u0001') return true
+      var name = plainName(t)
+      return !!(AST_FUNCS[name] || AST_FUNCS[name.split('_')[0]])
+    }
+    function parenEnd (open) {
+      var depth = 0
+      var comma = false
+      for (var j = open; j < toks.length; j++) {
+        if (toks[j] === '(') depth++
+        else if (toks[j] === ')') {
+          depth--
+          if (depth === 0) return { comma: comma, end: j }
+        } else if (toks[j] === ',' && depth === 1) comma = true
+      }
+      return { comma: false, end: -1 }
+    }
+    function isCallee (prev, i) {
+      if (toks[i] !== '(' || !prev || !/^[A-Za-z_]/.test(plainName(prev))) return false
+      if (isFunc(prev)) return true
+      var meta = parenEnd(i)
+      if (meta.comma) return true
+      if (meta.end >= 0 && toks[meta.end + 1] === '=' && out.length === 1 && out.indexOf('=') < 0) return true
+      if (equationLhs && out.length === 1 && out.indexOf('=') < 0) return true
+      return false
+    }
     function canLeft (t) {
-      return t && t !== '+' && t !== '-' && t !== '*' && t !== '/' && t !== '(' && t !== '^' && !isRelOp(t) && !isFunc(t) && !isLoopTok(t) && !isCaseTok(t)
+      return t && t !== '+' && t !== '-' && t !== '*' && t !== '/' && t !== '(' && t !== '{' && t !== '^' && t !== ',' && t !== '|' && t !== '=' && !isRelOp(t) && !isFunc(t) && !isLoopTok(t) && !isCaseTok(t)
     }
     function canRight (t) {
-      return t && t !== '+' && t !== '-' && t !== '*' && t !== '/' && t !== ')' && t !== '^' && !isRelOp(t)
+      return t && t !== '+' && t !== '-' && t !== '*' && t !== '/' && t !== ')' && t !== '}' && t !== ']' && t !== ',' && t !== '^' && t !== '|' && t !== '=' && !isRelOp(t)
     }
     for (var i = 0; i < toks.length; i++) {
-      if (out.length && canLeft(out[out.length - 1]) && canRight(toks[i])) out.push('*')
+      var prevTok = out.length ? out[out.length - 1] : ''
+      if (!(toks[i] === '(' && isCallee(prevTok, i)) && out.length && canLeft(prevTok) && canRight(toks[i])) out.push('*')
       out.push(toks[i])
     }
     return out
   }
 
   function astLeaf (token) {
-    return { kind: 'leaf', op: '', label: astDisplay(token), token: token, children: [] }
+    var raw = String(token || '').replace(/^\u0001/, '')
+    return { kind: 'leaf', op: '', label: astDisplay(raw), token: raw, children: [] }
   }
 
   function astOp (op, children, label) {
@@ -1355,13 +1748,17 @@
     function parseRel () {
       var node = parseExpr()
       if (!node) return null
-      if (isRelOp(peek())) {
+      var chain = []
+      while (isRelOp(peek()) || peek() === '=') {
         var op = eat()
         var right = parseExpr()
         if (!right) return null
-        node = astOp(op, [node, right], REL_GLYPH[op] || op)
+        chain.push(astOp(op === '=' ? 'eq' : op, [node, right], REL_GLYPH[op] || '='))
+        node = right
       }
-      return node
+      if (!chain.length) return node
+      if (chain.length === 1) return chain[0]
+      return astOp('and', chain, '∧')
     }
     function parseExpr () {
       var node = parseTerm()
@@ -1390,7 +1787,7 @@
       if (!node) return null
       if (peek() === '^') {
         eat()
-        var exp = parseAtom()
+        var exp = peek() === '{' ? parseAtom() : parseFactor()
         if (!exp) exp = astLeaf('?')
         return astOp('pow', [node, exp], '^')
       }
@@ -1406,11 +1803,20 @@
         if (sign === '+') return inner
         return astOp('neg', [inner], '-')
       }
-      if (tok === '(') {
+      if (tok === '(' || tok === '{') {
+        var close = tok === '(' ? ')' : '}'
         eat()
         var grouped = parseRel()
-        if (peek() === ')') eat()
+        if (peek() === close) eat()
         return grouped
+      }
+      if (tok === '|') {
+        eat()
+        var absBody = parseRel()
+        if (peek() === '|') eat()
+        var absNode = astOp('abs', [absBody || astLeaf('?')], 'abs')
+        absNode.call = true
+        return absNode
       }
       if (isCaseTok(tok)) {
         eat()
@@ -1422,22 +1828,42 @@
         var body = parseTerm()
         return makeLoop(parseLoopMeta(tok), body || astLeaf('?'))
       }
-      var plain = String(tok).replace(/^\\/, '')
-      if (AST_FUNCS[plain]) {
+      var rawTok = String(tok)
+      var plain = rawTok.replace(/^\u0001/, '').replace(/^\\/, '')
+      if (rawTok.indexOf('UNK:') === 0) {
         eat()
-        var arg = null
+        var unknown = astLeaf(rawTok.slice(4))
+        unknown.unknown = true
+        return unknown
+      }
+      var baseName = plain.split('_')[0]
+      var funcTok = rawTok.charAt(0) === '\u0001' || !!AST_FUNCS[plain] || !!AST_FUNCS[baseName]
+      var nextTok = tokens[i + 1]
+      var juxtaposed = funcTok && nextTok && nextTok !== '(' && nextTok !== '*' && nextTok !== '/' && nextTok !== '+' && nextTok !== '-' && nextTok !== '=' && nextTok !== '^' && nextTok !== ',' && nextTok !== ')' && !isRelOp(nextTok)
+      var callee = /^[A-Za-z_]/.test(plain) && (nextTok === '(' || juxtaposed)
+      if (callee) {
+        eat()
+        var args = []
         if (peek() === '(') {
           eat()
-          arg = parseRel()
+          if (peek() !== ')') {
+            args.push(parseRel() || astLeaf('?'))
+            while (peek() === ',') {
+              eat()
+              args.push(parseRel() || astLeaf('?'))
+            }
+          }
           if (peek() === ')') eat()
-        } else {
-          arg = parseFactor()
+        } else if (funcTok) {
+          args.push(parseFactor() || astLeaf('?'))
         }
-        if (!arg) arg = astLeaf('?')
-        return astOp(plain, [arg], plain)
+        if (!args.length) args.push(astLeaf('?'))
+        var call = astOp(plain, args, plain)
+        call.call = true
+        return call
       }
       eat()
-      if (tok === ')' || tok === '*' || tok === '/' || tok === '=' || tok === '^' || isRelOp(tok)) return null
+      if (tok === ')' || tok === '*' || tok === '/' || tok === '=' || tok === '^' || tok === ',' || isRelOp(tok)) return null
       return astLeaf(tok)
     }
     var node = parseRel()
@@ -1462,36 +1888,130 @@
     ;(node.children || []).forEach(function (child) { walkAst(child, fn, seen) })
   }
 
+  function labelExtent (label) {
+    var parts = scriptParts(label)
+    var base = parts ? parts.base : String(label == null ? '' : label)
+    var sub = parts ? parts.sub : ''
+    var sup = parts ? parts.sup : ''
+    function widthOf (text, size) {
+      var w = 0
+      var s = String(text || '')
+      for (var i = 0; i < s.length; i++) {
+        var c = s.charCodeAt(i)
+        if (c <= 32) w += size * 0.34
+        else if (c > 255) w += size
+        else w += size * 0.62
+      }
+      return w
+    }
+    return {
+      width: widthOf(base, 11) + widthOf(sub, 8) + widthOf(sup, 8),
+      height: 12 + (sub ? 8 : 0) + (sup ? 7 : 0)
+    }
+  }
+
+  function readLabelExtent (label) {
+    if (typeof document === 'undefined' || !document.body || typeof document.createElementNS !== 'function') return null
+    var probe = null
+    try {
+      probe = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      probe.setAttribute('aria-hidden', 'true')
+      probe.style.cssText = 'position:absolute;left:-9999px;top:0;width:420px;height:80px;overflow:visible;opacity:0;pointer-events:none'
+      var g = document.createElementNS('http://www.w3.org/2000/svg', 'g')
+      g.setAttribute('class', 'menmen-ast-node')
+      var text = document.createElementNS('http://www.w3.org/2000/svg', 'text')
+      text.setAttribute('font-size', '11')
+      text.setAttribute('font-weight', '700')
+      text.setAttribute('text-anchor', 'middle')
+      text.setAttribute('dominant-baseline', 'central')
+      paintScriptLabel(text, label)
+      g.appendChild(text)
+      probe.appendChild(g)
+      document.body.appendChild(probe)
+      if (typeof text.getBBox !== 'function') return null
+      var box = text.getBBox()
+      if (!box || !(box.width > 0)) return null
+      return { width: box.width, height: box.height }
+    } catch (err) {
+      return null
+    } finally {
+      if (probe && probe.parentNode) probe.parentNode.removeChild(probe)
+    }
+  }
+
+  function measureLabelBox (label, minR) {
+    var ext = readLabelExtent(label) || labelExtent(label)
+    var min = minR || 16
+    var text = String(label == null ? '' : label)
+    var rad = Math.max(min, Math.ceil(Math.hypot(ext.width / 2, ext.height / 2) + 3))
+    if (!/\s/.test(text) && rad <= Math.max(34, min)) return { r: rad, hw: rad }
+    return { r: Math.max(15, Math.ceil(ext.height / 2) + 8), hw: Math.ceil(ext.width / 2) + 14 }
+  }
+
+  function assignNodeRadii (root) {
+    var cache = {}
+    walkAst(root, function (node) {
+      if (!node) return
+      if (node.kind === 'conditional') {
+        node.r = 26
+        node.hw = Math.max(46, Math.min(100, (String(node.label || '').length * 4.6) + 18))
+        return
+      }
+      var minR = node.kind === 'loop' ? 22 : 16
+      var key = minR + '\n' + String(node.label == null ? '' : node.label)
+      if (cache[key] == null) cache[key] = measureLabelBox(node.label, minR)
+      node.r = cache[key].r
+      node.hw = cache[key].hw
+    })
+  }
+
   function layoutAst (root) {
-    var maxD = 0
+    assignNodeRadii(root)
+    function halfW (node) {
+      if (node.kind === 'conditional') return node.hw || Math.max(46, Math.min(100, (String(node.label || '').length * 4.6) + 18))
+      return node.hw || node.r || 16
+    }
     function measure (node, depth) {
       node.depth = depth
-      if (depth > maxD) maxD = depth
-      var span = 0
+      var selfW = Math.max(68, halfW(node) * 2 + 16)
       if (!node.children || !node.children.length) {
-        node.span = 1
-        return 1
+        node.span = selfW
+        return selfW
       }
-      node.children.forEach(function (child) { span += measure(child, depth + 1) })
-      node.span = Math.max(1, span)
+      var sum = 0
+      node.children.forEach(function (child) { sum += measure(child, depth + 1) })
+      node.span = Math.max(selfW, sum)
       return node.span
     }
     measure(root, 0)
-    var width = Math.max(300, root.span * 68)
-    var height = 40 + Math.max(1, maxD) * 52
-    function place (node, x0, x1) {
+    var width = Math.max(300, root.span + 40)
+    function place (node, x0, x1, y) {
       node.homeX = (x0 + x1) / 2
-      node.homeY = 26 + node.depth * 52
+      node.homeY = y
       node.x = node.homeX
       node.y = node.homeY
+      var kids = node.children || []
+      if (!kids.length) return
+      var maxChildR = 0
+      kids.forEach(function (child) {
+        var childR = child.kind === 'conditional' ? 26 : (child.r || 16)
+        if (childR > maxChildR) maxChildR = childR
+      })
+      var parentR = node.kind === 'conditional' ? 26 : (node.r || 16)
+      var childY = y + parentR + maxChildR + 20
       var cursor = x0
-      ;(node.children || []).forEach(function (child) {
+      kids.forEach(function (child) {
         var slice = (x1 - x0) * (child.span / node.span)
-        place(child, cursor, cursor + slice)
+        place(child, cursor, cursor + slice, childY)
         cursor += slice
       })
     }
-    place(root, 20, width - 20)
+    place(root, 20, width - 20, Math.max(26, (root.r || 16) + 12))
+    var height = 48
+    walkAst(root, function (node) {
+      var bottom = node.y + (node.kind === 'conditional' ? 26 : (node.r || 16)) + 18
+      if (bottom > height) height = bottom
+    })
     root._width = width
     root._height = height
   }
@@ -1525,8 +2045,6 @@
 
   function cleanCaseText (text) {
     return String(text || '')
-      .replace(/\\text\s*\{([^{}]*)\}/g, '$1')
-      .replace(/\\mathrm\s*\{([^{}]*)\}/g, '$1')
       .replace(/^(?:if|when|for|otherwise|else)\s+/i, '')
       .replace(/,\s*$/, '')
       .trim()
@@ -1568,12 +2086,27 @@
       return parsePiece(arm.cond) || astLeaf(arm.cond)
     }
     if (arms.length === 1 && !armCond(arms[0])) return armExpr(arms[0])
-    var thenNode = armExpr(arms[0])
-    var condNode = armCond(arms[0]) || astLeaf('?')
-    var elseNode = arms.length > 2 ? buildCaseNode('\\begin{cases}' + arms.slice(1).map(function (arm) {
-      return arm.expr + (arm.cond && arm.cond !== 'else' ? ' & ' + arm.cond : '')
-    }).join(' \\\\ ') + '\\end{cases}') : (arms[1] ? armExpr(arms[1]) : astLeaf('?'))
-    return makeConditional(condNode, thenNode, elseNode)
+    var branches = arms.map(function (arm) {
+      var expr = armExpr(arm)
+      var cond = armCond(arm)
+      var label = cond ? infixAst(cond) : (arm.cond || 'else')
+      return {
+        kind: 'op',
+        op: 'branch',
+        label: label,
+        conditionNode: cond,
+        children: [expr]
+      }
+    })
+    return {
+      kind: 'piecewise',
+      op: 'cases',
+      label: 'cases',
+      branches: arms.map(function (arm, index) {
+        return { expr: arm.expr, condition: branches[index].label }
+      }),
+      children: branches
+    }
   }
 
   function subscriptParts (label) {
@@ -1616,27 +2149,26 @@
     }
   }
 
+  function astHasPiecewise (node) {
+    var found = false
+    walkAst(node, function (n) {
+      if (n && (n.kind === 'piecewise' || n.op === 'cases')) found = true
+    })
+    return found
+  }
+
   function applyControlBackbone (root, flow) {
     if (!root || !Array.isArray(flow) || !flow.length) return root
     var hasLoop = false
-    var hasCond = false
     walkAst(root, function (node) {
       if (node.kind === 'loop') hasLoop = true
-      if (node.kind === 'conditional') hasCond = true
     })
     var expr = (root.children || [])[0]
     if (!expr) return root
-    var condBadge = null
     var loopBadge = null
     flow.forEach(function (item) {
-      if (!item) return
-      if (item.kind === 'conditional' && !condBadge) condBadge = item
-      if (item.kind === 'loop' && !loopBadge) loopBadge = item
+      if (item && item.kind === 'loop' && !loopBadge) loopBadge = item
     })
-    if (condBadge && !hasCond) {
-      var cond = makeConditional(astLeaf(condBadge.detail || condBadge.label || 'predicate'), expr, astLeaf('?'))
-      expr = { kind: 'join', op: 'phi', label: 'φ', badge: 'COND', children: [cond] }
-    }
     if (loopBadge && !hasLoop) {
       expr = makeLoop({ op: 'sum', v: 'i', lo: '1', hi: 'n' }, expr)
       expr.label = loopBadge.label || expr.label
@@ -1652,15 +2184,8 @@
     if (rhsExpr && rhsExpr.kind === 'conditional') {
       rhsExpr = { kind: 'join', op: 'phi', label: 'φ', badge: 'COND', children: [rhsExpr] }
     }
-    var lhsExpr = parseAstTokens(insertImplicit(tokenizeAst(lhs)))
-    var lhsTok = tokenizeAst(lhs)
-    var outName = lhsTok.length ? astDisplay(lhsTok[0]) : 'y'
-    if (lhsExpr && lhsExpr.kind === 'leaf') outName = lhsExpr.label
-    else if (lhsExpr && lhsExpr.kind === 'op') {
-      var sym = ''
-      walkAst(lhsExpr, function (node) { if (!sym && node.kind === 'leaf') sym = node.label })
-      outName = sym || outName
-    }
+    var lhsExpr = parseAstTokens(insertImplicit(tokenizeAst(lhs), true))
+    var outName = lhsExpr ? infixAst(lhsExpr) : 'y'
     if (!outName || outName === '(' || outName === '?') outName = 'y'
     var lhsIsDefn = lhsExpr && lhsExpr.kind === 'op' && lhsExpr.op !== '*' && lhsExpr.op !== '/' && lhsExpr.op !== 'pow' && lhsExpr.op !== '+' && lhsExpr.op !== '-' && lhsExpr.op !== 'neg'
     var expr = lhsIsDefn ? astOp('eq', [lhsExpr, rhsExpr], '=') : rhsExpr
@@ -1693,8 +2218,45 @@
     return text
   }
 
+  function relGlyph (node) {
+    if (!node) return ''
+    if (REL_GLYPH[node.op]) return REL_GLYPH[node.op]
+    if (/^[<>≤≥≠≈]$/.test(node.op || '')) return node.op
+    return ''
+  }
+
+  function tightAtom (text) {
+    return !!text && !/[\s+\-*/^=<>≤≥≠≈∧∨]/.test(text)
+  }
+
+  function chainRel (node) {
+    var kids = (node && node.children) || []
+    if (!node || node.op !== 'and' || kids.length < 2) return ''
+    var bits = []
+    for (var i = 0; i < kids.length; i++) {
+      var glyph = relGlyph(kids[i])
+      var pair = kids[i].children || []
+      if (!glyph || pair.length < 2) return ''
+      var left = infixAst(pair[0])
+      var right = infixAst(pair[1])
+      if (!left || !right) return ''
+      if (i === 0) bits.push(left)
+      else if (bits[bits.length - 1] !== left) return ''
+      bits.push(glyph, right)
+    }
+    return bits.join(' ')
+  }
+
   function infixAst (node) {
     if (!node || node.kind === 'leaf') return node ? node.label : '?'
+    if (node.kind === 'out') return infixAst((node.children || [])[0])
+    if (node.kind === 'piecewise') {
+      return (node.children || []).map(function (branch) {
+        var body = infixAst((branch.children || [])[0])
+        var cond = branch.label && branch.label !== 'else' ? branch.label : ''
+        return cond ? body + ' if ' + cond : body
+      }).join('; ')
+    }
     if (node.kind === 'conditional') {
       return 'cond ? (' + infixAst(node.thenBranch || (node.children || [])[1]) + ') : (' + infixAst(node.elseBranch || (node.children || [])[2]) + ')'
     }
@@ -1707,7 +2269,8 @@
       if (exp === '3') return base + '³'
       return base + '^' + exp
     }
-    if (REL_GLYPH[node.op]) return infixAst(node.children[0]) + ' ' + REL_GLYPH[node.op] + ' ' + infixAst(node.children[1])
+    if (node.op === 'eq' || node.op === '=') return infixAst(node.children[0]) + ' = ' + infixAst(node.children[1])
+    if (relGlyph(node) && node.children && node.children.length >= 2) return infixAst(node.children[0]) + ' ' + relGlyph(node) + ' ' + infixAst(node.children[1])
     if (node.op === '*' || node.op === '/') return (node.children || []).map(function (child) {
       return wrapByPrec(infixAst(child), child && child.op, node.op)
     }).join(node.op === '*' ? '·' : '/')
@@ -1717,6 +2280,17 @@
       return text
     }
     if (node.op === 'neg') return '-' + infixAst(node.children[0])
+    if (node.op === 'abs' && node.children && node.children[0]) return '|' + infixAst(node.children[0]) + '|'
+    if (node.op === 'sqrt' && node.children && node.children[0]) {
+      var inner = infixAst(node.children[0])
+      return tightAtom(inner) ? '√' + inner : '√(' + inner + ')'
+    }
+    if (node.op === 'and' || node.op === 'or') {
+      var chained = node.op === 'and' ? chainRel(node) : ''
+      if (chained) return chained
+      var glue = node.op === 'and' ? ' ∧ ' : ' ∨ '
+      return (node.children || []).map(function (child) { return infixAst(child) }).join(glue)
+    }
     if (node.children && node.children.length) return node.label + '(' + node.children.map(infixAst).join(', ') + ')'
     return node.label || '?'
   }
@@ -1782,6 +2356,20 @@
         if (node.feedbackToId) line += ' (时序反馈环路)'
         return { expr: node.label, steps: inner.steps.concat([line]) }
       }
+      if (node.op === 'eq' && node.children && node.children[0] && node.children[0].call) {
+        var defined = lower(node.children[1])
+        var lhsText = infixAst(node.children[0])
+        return { expr: lhsText + ' = ' + defined.expr, steps: defined.steps.concat([lhsText + ' = ' + defined.expr]) }
+      }
+      if (node.kind === 'piecewise') {
+        var pwSteps = []
+        ;(node.children || []).forEach(function (branch) {
+          var body = lower((branch.children || [])[0])
+          pwSteps = pwSteps.concat(body.steps)
+          pwSteps.push('case ' + (branch.label || 'else') + ': ' + body.expr)
+        })
+        return { expr: infixAst(node), steps: pwSteps }
+      }
       var kids = (node.children || []).map(lower)
       if (node.kind === 'join') return kids[0] || { expr: 'φ', steps: [] }
       if (node.kind === 'conditional') {
@@ -1810,12 +2398,25 @@
         return { expr: infixAst(node), steps: folded }
       }
       if (node.op === 'eq') {
+        var lhsNode = node.children && node.children[0]
+        var rhsNode = node.children && node.children[1]
+        var lhsCall = lhsNode && lhsNode.call
         var eqSteps = []
+        if (lhsCall) {
+          var onlyRhs = lower(rhsNode)
+          eqSteps = onlyRhs.steps.concat([infixAst(lhsNode) + ' = ' + onlyRhs.expr])
+          return { expr: infixAst(lhsNode) + ' = ' + onlyRhs.expr, steps: eqSteps }
+        }
         kids.forEach(function (kid) { eqSteps = eqSteps.concat(kid.steps) })
         var left = infixAst(node.children[0])
         var right = infixAst(node.children[1])
         eqSteps.push(left + ' = ' + right)
         return { expr: left + ' = ' + right, steps: eqSteps }
+      }
+      if (node.call && !AST_FUNCS[node.op]) {
+        var callSteps = []
+        kids.forEach(function (kid) { callSteps = callSteps.concat(kid.steps) })
+        return { expr: node.label + '(' + kids.map(function (kid) { return kid.expr }).join(', ') + ')', steps: callSteps }
       }
       if (AST_FUNCS[node.op]) {
         note(node.op, null)
@@ -1937,16 +2538,164 @@
     root._height = maxY
   }
 
+  function mathJsonToAst (expr) {
+    function head (node) { return node && Object.prototype.toString.call(node) === '[object Array]' ? node[0] : null }
+    function unwrap (node) {
+      if (head(node) === 'Delimiter') return unwrap(node[1])
+      if (head(node) === 'Sequence') {
+        var rest = node.slice(1).filter(function (part) { return part !== ',' })
+        if (rest.length === 1) return unwrap(rest[0])
+      }
+      return node
+    }
+    var fn = { Sin: 'sin', Cos: 'cos', Tan: 'tan', Cot: 'cot', Ln: 'ln', Log: 'log', Exp: 'exp', Sqrt: 'sqrt', Abs: 'abs' }
+    function scriptExpr (node) {
+      if (typeof node === 'number') return String(node)
+      if (typeof node === 'string') {
+        var bare = unquoteMathText(node)
+        return fn[bare] || bare
+      }
+      if (!node || !node.slice) return ''
+      var op = head(node)
+      var xs = []
+      for (var i = 1; i < node.length; i++) if (node[i] !== ',') xs.push(node[i])
+      if (op === 'Delimiter') return scriptExpr(unwrap(node[1]))
+      if (op === 'Sequence') return xs.length === 1 ? scriptExpr(xs[0]) : xs.map(scriptExpr).filter(Boolean).join(',')
+      if (op === 'Add') return xs.map(scriptExpr).filter(Boolean).join('+')
+      if (op === 'Subtract' && xs.length >= 2) return scriptExpr(xs[0]) + '-' + scriptExpr(xs[1])
+      if (op === 'Negate') return '-' + scriptExpr(xs[0])
+      if (op === 'Multiply' || op === 'InvisibleOperator') return xs.map(scriptExpr).filter(Boolean).join('')
+      if (op === 'Divide' && xs.length >= 2) return scriptExpr(xs[0]) + '/' + scriptExpr(xs[1])
+      if (op === 'Power' && xs.length >= 2) return scriptExpr(xs[0]) + '^' + scriptExpr(xs[1])
+      if (op === 'Subscript' && xs.length >= 2) {
+        var base = scriptExpr(xs[0])
+        var sub = scriptExpr(xs[1])
+        return sub ? base + '_' + sub : base
+      }
+      return ''
+    }
+    function symbolName (node) {
+      return scriptExpr(node)
+    }
+    function fold (op, nodes) {
+      return nodes.reduce(function (acc, node) {
+        return acc ? astOp(op, [acc, node], op) : node
+      })
+    }
+    function convert (node) {
+      var json = unwrap(node)
+      if (typeof json === 'number') return astLeaf(String(json))
+      if (typeof json === 'string') return astLeaf(symbolName(json))
+      if (!json || !json.slice) return null
+      var op = json[0]
+      var xs = json.slice(1).map(unwrap)
+      if (op === 'Number') return astLeaf(String(xs[0]).replace(/'/g, ''))
+      if (op === 'Negate') return astOp('neg', [convert(xs[0])], '-')
+      if (op === 'Add') return fold('+', xs.map(convert).filter(Boolean))
+      if (op === 'Subtract') return astOp('-', [convert(xs[0]), convert(xs[1])].filter(Boolean), '-')
+      if (op === 'Multiply' || op === 'InvisibleOperator') return fold('*', xs.map(convert).filter(Boolean))
+      if (op === 'Divide') return astOp('/', [convert(xs[0]), convert(xs[1])].filter(Boolean), '/')
+      if (op === 'Power') return astOp('pow', [convert(xs[0]), convert(xs[1])].filter(Boolean), '^')
+      if (op === 'Abs') {
+        var absNode = astOp('abs', [convert(xs[0])], 'abs')
+        absNode.call = true
+        return absNode
+      }
+      if (op === 'And' || op === 'Or') return astOp(op === 'And' ? 'and' : 'or', xs.map(convert).filter(Boolean), op === 'And' ? '∧' : '∨')
+      if (op === 'Less' || op === 'LessEqual' || op === 'Greater' || op === 'GreaterEqual') {
+        var rel = { Less: ['<', '<'], LessEqual: ['<=', '≤'], Greater: ['>', '>'], GreaterEqual: ['>=', '≥'] }[op]
+        var parts = xs.map(convert).filter(Boolean)
+        if (parts.length < 2) return parts[0] || null
+        var chain = []
+        for (var i = 0; i < parts.length - 1; i++) chain.push(astOp(rel[0], [parts[i], parts[i + 1]], rel[1]))
+        return chain.length === 1 ? chain[0] : astOp('and', chain, '∧')
+      }
+      if (op === 'Equal' || op === 'Assign') {
+        return astOp('eq', [convert(xs[0]), convert(xs[1])].filter(Boolean), '=')
+      }
+      if (op === 'Which' || op === 'Piecewise') {
+        var branches = []
+        var valueFirst = op === 'Piecewise'
+        for (var b = 1; b < json.length; b += 2) {
+          var left = convert(unwrap(json[b]))
+          var right = convert(unwrap(json[b + 1]))
+          var cond = valueFirst ? right : left
+          var body = valueFirst ? left : right
+          if (!body) continue
+          branches.push({
+            kind: 'op',
+            op: 'branch',
+            label: cond ? infixAst(cond) : 'else',
+            children: [body],
+            conditionNode: cond
+          })
+        }
+        return { kind: 'piecewise', op: 'cases', label: 'cases', children: branches }
+      }
+      var name = op === 'Subscript' ? symbolName(json) : (op === 'Apply' ? symbolName(json[1]) : (fn[op] || symbolName(json)))
+      var argExprs = op === 'Apply' ? json.slice(2) : (op === 'Subscript' ? [] : json.slice(1))
+      if (name && argExprs.length) {
+        var call = astOp(name, argExprs.map(convert).filter(Boolean), name)
+        call.call = true
+        return call
+      }
+      if (name) return astLeaf(name)
+      return null
+    }
+    var json = unwrap(expr)
+    if (head(json) === 'Equal' || head(json) === 'Assign') {
+      var lhs = convert(json[1])
+      var rhs = convert(json[json.length - 1])
+      if (lhs) lhs.call = true
+      return astOp('eq', [lhs, rhs].filter(Boolean), '=')
+    }
+    return convert(json)
+  }
+
+  function finishImportedAst (expr) {
+    if (!expr) return null
+    var root = { kind: 'out', op: 'out', label: 'y', token: 'y', children: [expr] }
+    if (expr.op === 'eq' && expr.children && expr.children[0]) root.label = infixAst(expr.children[0]) || expr.children[0].label || 'y'
+    var seq = 0
+    walkAst(root, function (node) { node.id = 'n' + (seq++) })
+    layoutAst(root)
+    return root
+  }
+
+  function upgradeAstFromComputeEngine (latex, apply) {
+    var base = ''
+    try { base = serverBase() } catch (err) { base = '' }
+    import(base + '/js/menmen-latex-adapter.mjs').then(function (mod) {
+      var json = mod.parseLatexJson(stripTexDelimiters(latex))
+      if (!json) return
+      var tree = mathJsonToAst(json)
+      var root = finishImportedAst(tree)
+      if (root) apply(root)
+    }).catch(function (err) {
+      console.warn('compute-engine load failed', err)
+    })
+  }
+
   function mountFormulaAst (pane, latex, saved, controlFlow) {
     var savedLayout = saved && saved.tree ? null : (saved && Array.isArray(saved.layout) ? saved.layout : (Array.isArray(saved) ? saved : null))
     var root = null
-    if (saved && saved.tree && saved.tree.kind) {
+    var latexHasCases = /\\begin\{cases\}/.test(String(latex || ''))
+    if (saved && saved.tree && saved.tree.kind && !(latexHasCases && !astHasPiecewise(saved.tree))) {
       try {
         root = hydrateAst(saved.tree)
         measureAstBox(root)
       } catch (err) { root = null }
     }
     if (!root) root = buildFormulaAst(latex, controlFlow)
+    if (!saved || !saved.tree || (latexHasCases && !astHasPiecewise(saved.tree))) {
+      upgradeAstFromComputeEngine(latex, function (next) {
+        if (!next || !wrap.isConnected) return
+        if (latexHasCases && astHasPiecewise(root) && !astHasPiecewise(next)) return
+        root = next
+        derived = deriveAstFlow(root)
+        rebuildGraphics()
+      })
+    }
     if (savedLayout) {
       var byId = {}
       savedLayout.forEach(function (point) { if (point && point.id) byId[point.id] = point })
@@ -1971,10 +2720,10 @@
     var flowFlags = { loop: false, branch: false }
     walkAst(root, function (node) {
       if (node.kind === 'loop' || node.feedbackToId || node.badge === 'FEEDBACK') flowFlags.loop = true
-      if (node.kind === 'conditional' || node.badge === 'COND') flowFlags.branch = true
+      if (node.kind === 'conditional' || node.kind === 'piecewise' || node.badge === 'COND') flowFlags.branch = true
     })
     ;(controlFlow || []).forEach(function (item) {
-      if (!item) return
+      if (!item || !item.fnModelBoxId) return
       if (item.kind === 'loop') flowFlags.loop = true
       if (item.kind === 'conditional') flowFlags.branch = true
     })
@@ -1992,16 +2741,40 @@
       var hw = Math.max(46, Math.min(100, (String(label || '').length * 4.6) + 18))
       return '0,-26 ' + hw + ',0 0,26 ' + (-hw) + ',0'
     }
+    function edgeReach (node) {
+      if (!node) return 16
+      if (node.kind === 'conditional') return 26
+      return node.r || (node.kind === 'loop' ? 22 : 16)
+    }
+    function ensureNodeBox (node, minR) {
+      var box = measureLabelBox(node.label, minR)
+      node.r = box.r
+      node.hw = box.hw
+    }
+    function nodeShape (node) {
+      if ((node.hw || 0) > (node.r || 16) + 1) {
+        var rect = svgEl('rect')
+        rect.setAttribute('x', String(-node.hw))
+        rect.setAttribute('y', String(-node.r))
+        rect.setAttribute('width', String(node.hw * 2))
+        rect.setAttribute('height', String(node.r * 2))
+        rect.setAttribute('rx', String(Math.min(node.r, 14)))
+        return rect
+      }
+      var circle = svgEl('circle')
+      circle.setAttribute('r', String(node.r || 16))
+      return circle
+    }
     function edgePath (from, to, role) {
-      var y1 = from.y + (from.kind === 'conditional' ? 26 : from.kind === 'loop' ? 22 : 16)
-      var y2 = to.y - (to && to.kind === 'conditional' ? 26 : to && to.kind === 'loop' ? 22 : 16)
+      var y1 = from.y + edgeReach(from)
+      var y2 = to.y - edgeReach(to)
       var mid = (y1 + y2) / 2
       var bend = role === 'then' ? -16 : role === 'else' ? 16 : 0
       return 'M ' + from.x + ' ' + y1 + ' C ' + (from.x + bend) + ' ' + mid + ', ' + to.x + ' ' + mid + ', ' + to.x + ' ' + y2
     }
     function loopPath (from, to) {
       var side = Math.max(from.x, to.x) + 70
-      return 'M ' + (from.x + 16) + ' ' + from.y + ' C ' + side + ' ' + from.y + ', ' + side + ' ' + to.y + ', ' + (to.x + 16) + ' ' + to.y
+      return 'M ' + (from.x + (from.hw || edgeReach(from))) + ' ' + from.y + ' C ' + side + ' ' + from.y + ', ' + side + ' ' + to.y + ', ' + (to.x + (to.hw || edgeReach(to))) + ' ' + to.y
     }
     var edgeEls = []
     var edgeLabels = []
@@ -2048,8 +2821,8 @@
       var boxW = root._width
       var boxH = root._height
       walkAst(root, function (node) {
-        var hw = node.kind === 'conditional' ? Math.max(46, Math.min(100, (String(node.label || '').length * 4.6) + 18)) + 24 : 36
-        var hh = node.kind === 'conditional' ? 48 : 32
+        var hw = (node.kind === 'conditional' ? (node.hw || 46) : (node.hw || edgeReach(node))) + 20
+        var hh = node.kind === 'conditional' ? 48 : edgeReach(node) + 16
         if (node.x + hw > boxW) boxW = node.x + hw
         if (node.y + hh > boxH) boxH = node.y + hh
       })
@@ -2096,14 +2869,11 @@
             svg.dataset.dirty = '1'
           }
           if (!moved) return
-          var minX = 16
-          var minY = 16
+          var minX = node.hw || edgeReach(node)
+          var minY = edgeReach(node)
           if (node.kind === 'conditional') {
             minX = Math.max(46, Math.min(100, (String(node.label || '').length * 4.6) + 18))
             minY = 26
-          } else if (node.kind === 'loop') {
-            minX = 22
-            minY = 22
           }
           node.x = Math.max(minX, ox + (point.x - origin.x))
           node.y = Math.max(minY, oy + (point.y - origin.y))
@@ -2176,7 +2946,7 @@
       if (!seen) seen = []
       if (seen.indexOf(node) >= 0) return
       seen.push(node)
-      var kind = node.kind === 'out' ? 'out' : node.kind === 'leaf' ? 'leaf' : node.kind === 'conditional' ? 'conditional' : node.kind === 'loop' ? 'loop' : node.kind === 'join' ? 'join' : 'op'
+      var kind = node.kind === 'out' ? 'out' : node.kind === 'leaf' ? 'leaf' : node.kind === 'conditional' ? 'conditional' : node.kind === 'piecewise' ? 'op' : node.kind === 'loop' ? 'loop' : node.kind === 'join' ? 'join' : 'op'
       var g = svgEl('g')
       g.setAttribute('class', 'menmen-ast-node menmen-ast-' + kind)
       if (kind === 'conditional') {
@@ -2184,12 +2954,11 @@
         poly.setAttribute('points', diamondPoints(node.label))
         g.appendChild(poly)
       } else {
-        var circle = svgEl('circle')
-        circle.setAttribute('r', kind === 'loop' ? '22' : '16')
-        g.appendChild(circle)
+        ensureNodeBox(node, kind === 'loop' ? 22 : 16)
+        g.appendChild(nodeShape(node))
       }
       var text = svgEl('text')
-      text.textContent = node.label
+      paintScriptLabel(text, node.label)
       g.appendChild(text)
       g._node = node
       bindDrag(g, node)
@@ -2331,9 +3100,17 @@
       for (var i = 0; i < nodeEls.length; i++) {
         if (nodeEls[i]._node !== node) continue
         var text = nodeEls[i].querySelector('text')
-        if (text) text.textContent = node.label
+        if (text) paintScriptLabel(text, node.label)
+        if (node.kind !== 'conditional') {
+          ensureNodeBox(node, node.kind === 'loop' ? 22 : 16)
+          var shape = nodeEls[i].querySelector('circle, rect')
+          var next = nodeShape(node)
+          if (shape) nodeEls[i].replaceChild(next, shape)
+          else nodeEls[i].insertBefore(next, text || null)
+        }
         var poly = nodeEls[i].querySelector('polygon')
         if (poly && node.kind === 'conditional') poly.setAttribute('points', diamondPoints(node.label))
+        sync()
       }
     }
     function clearBranchLinks (node) {
@@ -2471,7 +3248,7 @@
       var flags = { loop: false, branch: false }
       walkAst(root, function (node) {
         if (node.kind === 'loop' || node.feedbackToId || node.badge === 'FEEDBACK') flags.loop = true
-        if (node.kind === 'conditional' || node.badge === 'COND') flags.branch = true
+        if (node.kind === 'conditional' || node.kind === 'piecewise' || node.badge === 'COND') flags.branch = true
       })
       ;(controlFlow || []).forEach(function (item) {
         if (!item) return
@@ -2796,12 +3573,17 @@
       reset2.className = 'menmen-ast-tool'
       reset2.textContent = '重置布局'
       reset2.addEventListener('click', resetTree)
+      var fullBtn = document.createElement('button')
+      fullBtn.type = 'button'
+      fullBtn.className = 'menmen-ast-tool'
+      fullBtn.textContent = '全屏'
       var closeBtn = document.createElement('button')
       closeBtn.type = 'button'
       closeBtn.className = 'menmen-ast-tool'
       closeBtn.textContent = '关闭'
       closeBtn.addEventListener('click', closeAstModal)
       head.appendChild(reset2)
+      head.appendChild(fullBtn)
       head.appendChild(closeBtn)
       var stage = dockEl('div', 'menmen-ast-modal-stage')
       stage.appendChild(svg)
@@ -2813,11 +3595,106 @@
       card.appendChild(modalWarn)
       modalFlow = dockEl('div', 'menmen-ast-flow', svg._flowLine || derived.flowLine || '表达式')
       card.appendChild(modalFlow)
+      var savedFrame = null
+      function readFrame () {
+        var rect = card.getBoundingClientRect()
+        return { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+      }
+      function applyFrame (frame) {
+        card.style.left = Math.round(frame.left) + 'px'
+        card.style.top = Math.round(frame.top) + 'px'
+        card.style.width = Math.round(frame.width) + 'px'
+        card.style.height = Math.round(frame.height) + 'px'
+      }
+      function defaultFrame () {
+        var w = Math.min(960, Math.round(window.innerWidth * 0.94))
+        var h = Math.min(860, Math.round(window.innerHeight * 0.9))
+        w = Math.max(Math.min(420, window.innerWidth - 16), w)
+        h = Math.max(Math.min(280, window.innerHeight - 16), h)
+        return {
+          left: Math.max(8, Math.round((window.innerWidth - w) / 2)),
+          top: Math.max(8, Math.round((window.innerHeight - h) / 2)),
+          width: w,
+          height: h
+        }
+      }
+      function clampMove (left, top, width, height) {
+        var minLeft = Math.min(8, window.innerWidth - width - 8)
+        var maxLeft = Math.max(minLeft, window.innerWidth - Math.min(160, width))
+        var minTop = Math.min(8, window.innerHeight - height - 8)
+        var maxTop = Math.max(minTop, window.innerHeight - 48)
+        return {
+          left: Math.max(minLeft, Math.min(maxLeft, left)),
+          top: Math.max(minTop, Math.min(maxTop, top))
+        }
+      }
+      function trackPointer (ev, move) {
+        ev.preventDefault()
+        function onMove (e) { move(e) }
+        function onUp () {
+          window.removeEventListener('pointermove', onMove)
+          window.removeEventListener('pointerup', onUp)
+          window.removeEventListener('pointercancel', onUp)
+        }
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', onUp)
+        window.addEventListener('pointercancel', onUp)
+      }
+      fullBtn.addEventListener('click', function (ev) {
+        ev.stopPropagation()
+        var on = !card.classList.contains('is-full')
+        if (on) savedFrame = readFrame()
+        card.classList.toggle('is-full', on)
+        fullBtn.textContent = on ? '还原' : '全屏'
+        if (!on && savedFrame) applyFrame(savedFrame)
+      })
+      head.addEventListener('pointerdown', function (ev) {
+        if (ev.button != null && ev.button !== 0) return
+        if (ev.target.closest && ev.target.closest('button')) return
+        if (card.classList.contains('is-full')) return
+        var origin = readFrame()
+        var sx = ev.clientX
+        var sy = ev.clientY
+        trackPointer(ev, function (e) {
+          var next = clampMove(origin.left + (e.clientX - sx), origin.top + (e.clientY - sy), origin.width, origin.height)
+          card.style.left = Math.round(next.left) + 'px'
+          card.style.top = Math.round(next.top) + 'px'
+        })
+      })
+      function bindResize (el, axis) {
+        el.addEventListener('pointerdown', function (ev) {
+          if (ev.button != null && ev.button !== 0) return
+          if (card.classList.contains('is-full')) return
+          ev.stopPropagation()
+          var origin = readFrame()
+          var sx = ev.clientX
+          var sy = ev.clientY
+          trackPointer(ev, function (e) {
+            var w = origin.width
+            var h = origin.height
+            if (axis.indexOf('e') >= 0) w = origin.width + (e.clientX - sx)
+            if (axis.indexOf('s') >= 0) h = origin.height + (e.clientY - sy)
+            var minW = Math.min(420, window.innerWidth - 16)
+            var minH = Math.min(280, window.innerHeight - 16)
+            w = Math.max(minW, Math.min(w, window.innerWidth - origin.left - 8))
+            h = Math.max(minH, Math.min(h, window.innerHeight - origin.top - 8))
+            card.style.width = Math.round(w) + 'px'
+            card.style.height = Math.round(h) + 'px'
+          })
+        })
+      }
+      ;[['e', '向右拖动加宽'], ['s', '向下拖动加高'], ['se', '拖动调整大小']].forEach(function (item) {
+        var grip = dockEl('div', 'menmen-ast-resize ' + item[0])
+        grip.title = item[1]
+        bindResize(grip, item[0])
+        card.appendChild(grip)
+      })
       modal.appendChild(card)
       modal.addEventListener('pointerdown', function (ev) {
         if (ev.target === modal) closeAstModal()
       })
       document.body.appendChild(modal)
+      applyFrame(defaultFrame())
       hold.hidden = false
       refreshDerived()
     }
@@ -2969,14 +3846,24 @@
     return '{ ' + shown.join(', ') + (keys.length > 3 ? ', ...' : '') + ' }'
   }
 
+  function dockSourceLatex (data) {
+    var raw = stripTexDelimiters(String(data && data.latexRaw || ''))
+    var norm = stripTexDelimiters(String(data && data.latexNorm || ''))
+    return raw || norm
+  }
+
   function fillFormulaDock (data) {
     if (!formulaDock) return
-    var seeded = previewControlFlow(data && (data.latexRaw || data.latexNorm) || '')
-    var extra = data && Array.isArray(data.controlFlow) ? data.controlFlow : []
-    extra.forEach(function (item) {
-      if (!item || seeded.some(function (have) { return have.kind === item.kind })) return
-      seeded.push(item)
-    })
+    var src = dockSourceLatex(data)
+    var seeded = previewControlFlow(src)
+    var boxId = data && (data.fnModelBoxId || data.fnModelRef) || ''
+    if (boxId) {
+      var extra = data && Array.isArray(data.controlFlow) ? data.controlFlow : []
+      extra.forEach(function (item) {
+        if (!item || seeded.some(function (have) { return have.kind === item.kind })) return
+        seeded.push(Object.assign({}, item, { fnModelBoxId: boxId }))
+      })
+    }
     if (data) data.controlFlow = seeded
     paintHeaderFlowFlags(seeded)
     var body = formulaDock.querySelector('.menmen-formula-dock-body')
@@ -2985,7 +3872,8 @@
     var keptAst = astEl && astEl.dataset.dirty === '1' ? { layout: astEl._layout, tree: astEl._astTree } : null
     var kept = {
       algo: readDirty('dock-algo-label'),
-      fn: readDirty('dock-fn-label')
+      fn: readDirty('dock-fn-label'),
+      knowledge: readDirty('dock-knowledge-type')
     }
     body.textContent = ''
     var covered = Number(data.covered || 0)
@@ -2994,11 +3882,23 @@
     var math = dockEl('div', 'menmen-formula-dock-math')
     var span = document.createElement('span')
     span.className = 'mathjax'
-    span.textContent = '$$' + String(data.latexNorm || data.latexRaw || '') + '$$'
+    span.style.display = 'block'
+    span.style.textAlign = 'center'
+    span.style.lineHeight = 'normal'
+    var tex = document.createElement('script')
+    tex.type = 'math/tex; mode=display'
+    tex.text = src
+    span.appendChild(tex)
     math.appendChild(span)
     body.appendChild(math)
-    var hub = window.MathJax && window.MathJax.Hub
-    if (hub && typeof hub.Queue === 'function') hub.Queue(['Typeset', hub, math], drawDockBeziers)
+    var hub = isRealHub(realHub) ? realHub : (window.MathJax && window.MathJax.Hub)
+    if (hub && typeof hub.Queue === 'function') {
+      hub.Queue(['Typeset', isRealHub(realHub) ? realHub : hub, math], function () {
+        liftBlockMath(math)
+        liftBlockMath(span)
+        drawDockBeziers()
+      })
+    }
 
     function section (title, build) {
       var sec = dockEl('section', 'menmen-formula-dock-sec')
@@ -3033,6 +3933,7 @@
 
       var fnText = kept.fn
       if (fnText == null) fnText = data.functionLabel && !looksLikeLatex(data.functionLabel) ? data.functionLabel : ''
+      if (!fnText) fnText = suggestFnModelName(dockTipBlock)
       var fnRow = dockEl('div', 'menmen-formula-dock-row')
       fnRow.appendChild(dockEl('div', 'menmen-formula-dock-k', '函数标识'))
       var fn = dockInput('menmen-formula-dock-input', fnText)
@@ -3054,6 +3955,32 @@
       })
       fnRow.appendChild(copy)
       pane.appendChild(fnRow)
+
+      var ktText = kept.knowledge
+      if (ktText == null) ktText = data.knowledgeType || ''
+      var ktRow = dockEl('div', 'menmen-formula-dock-row')
+      ktRow.appendChild(dockEl('div', 'menmen-formula-dock-k', '类型'))
+      var kt = document.createElement('select')
+      kt.id = 'dock-knowledge-type'
+      kt.className = 'menmen-formula-dock-input'
+      ;[
+        ['', '未分类（可选）'],
+        ['DEFINITION', '定义'],
+        ['THEOREM', '定理'],
+        ['AXIOM', '公理'],
+        ['ENGINEERING', '工程应用']
+      ].forEach(function (item) {
+        var opt = document.createElement('option')
+        opt.value = item[0]
+        opt.textContent = item[1]
+        kt.appendChild(opt)
+      })
+      var allowedKt = { DEFINITION: 1, THEOREM: 1, AXIOM: 1, ENGINEERING: 1 }
+      kt.value = allowedKt[ktText] ? ktText : ''
+      if (kept.knowledge != null) kt.dataset.dirty = '1'
+      kt.addEventListener('change', function () { kt.dataset.dirty = '1' })
+      ktRow.appendChild(kt)
+      pane.appendChild(ktRow)
 
       var solvers = dockEl('div', 'menmen-solver-list')
       solvers.id = 'dock-solver-list'
@@ -3112,7 +4039,7 @@
 
     section('2. 树状网络与代数复合流 (Composite Chain & Flow)', function (pane) {
       rememberOperatorImpl(data.operators)
-      mountFormulaAst(pane, data.latexRaw || data.latexNorm || '', keptAst || (data.astTree ? { tree: data.astTree, layout: data.astLayout } : data.astLayout || null), data.controlFlow)
+      mountFormulaAst(pane, src, keptAst || (data.astTree ? { tree: data.astTree, layout: data.astLayout } : data.astLayout || null), data.controlFlow)
     })
 
     section('3. 代码实证自动匹配 (Realizations)', function (pane) {
@@ -3197,7 +4124,7 @@
     showFormulaTip(dockTipBlock)
     ensureDockStyle()
     var span = formulaSource(hit)
-    var raw = texOf(span) || (span.textContent || '').trim()
+    var raw = formulaLatex(span)
     if (!raw) return
     var key = normTex(raw)
     var occ = formulaOccurrence(span, key)
@@ -3282,6 +4209,11 @@
           })
           return list
         })(),
+        knowledgeType: (function () {
+          var el = dock.querySelector('#dock-knowledge-type')
+          var val = el && el.value ? String(el.value) : ''
+          return val || null
+        })(),
         flowLine: ast && ast._flowLine || '',
         operators: ast && ast._operators || [],
         astLayout: ast && ast._layout || [],
@@ -3295,7 +4227,14 @@
     reset.type = 'button'
     reset.className = 'menmen-formula-dock-ghost'
     reset.textContent = '取消/重置'
-    reset.addEventListener('click', closeFormulaDock)
+    reset.addEventListener('click', function () {
+      var kt = dock.querySelector('#dock-knowledge-type')
+      if (kt) {
+        kt.value = ''
+        delete kt.dataset.dirty
+      }
+      closeFormulaDock()
+    })
     foot.appendChild(save)
     foot.appendChild(reset)
     foot.appendChild(dockEl('div', 'menmen-formula-dock-ready', 'v2.0.0 · 已就绪'))
